@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Work Process Tracker · 工作進度追蹤器</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app-shell">
+    <!-- Top Header Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-logo">⚡</span>
+          <div>
+            <div class="brand-title">Work Process Tracker</div>
+            <div class="brand-sub">工作進度與工時追蹤器</div>
+          </div>
+        </div>
+        <div class="search-wrap">
+          <span class="search-icon">🔍</span>
+          <input id="global-search" type="search" placeholder="搜尋任務標題、描述或任何自定義欄位... (Ctrl+K)" autocomplete="off" />
+        </div>
+      </div>
+
+      <div class="topbar-center">
+        <div id="mini-active-pill" class="mini-active-pill hidden" title="點擊檢視進行中任務">
+          <span class="pulse-dot"></span>
+          <span id="mini-active-title" class="mini-active-title"></span>
+          <span id="mini-active-timer" class="mini-active-timer mono">00:00:00</span>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <button id="btn-new-task" class="btn btn-primary" title="快速建立新任務 (Ctrl+N)">＋ 新增任務</button>
+        <div class="dropdown-wrap">
+          <button id="btn-export-menu" class="btn btn-ghost" title="匯出資料或備份">⬇ 匯出</button>
+          <div id="export-menu" class="dropdown-menu hidden">
+            <a href="/api/export/csv" download>📊 匯出 Excel CSV（含所有動態欄位）</a>
+            <a href="/api/export/json" download>💾 匯出完整 JSON 備份</a>
+            <button id="btn-show-db-info" type="button">🗄 檢視資料庫路徑</button>
+          </div>
+        </div>
+        <button id="btn-theme" class="btn btn-ghost icon-only" title="切換深色 / 淺色主題">🌙</button>
+      </div>
+    </header>
+
+    <!-- 3-Pane Workspace -->
+    <main class="workspace">
+      <!-- LEFT PANE: Navigation, Stage Manager, Dynamic DB Fields -->
+      <aside id="left-pane" class="pane left-pane">
+        <section class="sidebar-section">
+          <div class="stats-grid">
+            <div class="stat-card accent">
+              <div class="stat-label">今日專注工時</div>
+              <div id="stat-today-time" class="stat-value mono">00:00:00</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">總任務數</div>
+              <div id="stat-total-tasks" class="stat-value mono">0</div>
+            </div>
+          </div>
+          <button id="btn-today-overview" class="btn btn-subtle full-width">📊 今日工時總覽</button>
+        </section>
+
+        <!-- Stages Section -->
+        <section class="sidebar-section">
+          <div class="section-header">
+            <h3>工作階段</h3>
+            <button id="btn-add-stage" class="btn-mini" title="新增自定義階段">＋ 階段</button>
+          </div>
+          <div class="hint-text">可拖曳任務卡至此直接切換階段</div>
+          <ul id="stage-nav-list" class="nav-list"></ul>
+        </section>
+
+        <!-- Dynamic Custom Fields Registry -->
+        <section class="sidebar-section">
+          <div class="section-header">
+            <h3>動態資料庫欄位</h3>
+            <button id="btn-add-field" class="btn-mini" title="自由新增資料庫欄位">＋ 欄位</button>
+          </div>
+          <div class="hint-text">隨時新增欄位，無痛寫入 SQLite</div>
+          <ul id="field-nav-list" class="field-list"></ul>
+        </section>
+
+        <!-- Priority Filter -->
+        <section class="sidebar-section">
+          <div class="section-header">
+            <h3>優先級篩選</h3>
+            <button id="btn-clear-filters" class="btn-link hidden">清除篩選</button>
+          </div>
+          <div id="priority-filter-bar" class="chip-row">
+            <button class="filter-chip" data-priority="urgent">🔴 緊急</button>
+            <button class="filter-chip" data-priority="high">🟠 高</button>
+            <button class="filter-chip" data-priority="medium">🔵 中</button>
+            <button class="filter-chip" data-priority="low">⚪ 低</button>
+          </div>
+        </section>
+      </aside>
+
+      <div class="splitter" data-splitter="left" title="拖曳調整左視窗寬度"></div>
+
+      <!-- CENTER PANE: Dedicated Active Focus Zone + Multi-Stage Kanban Board -->
+      <section id="center-pane" class="pane center-pane">
+        <!-- Dedicated Active Task Focus Zone -->
+        <div id="active-focus-zone" class="active-focus-zone" data-stage-kind="active">
+          <div class="active-zone-header">
+            <div class="active-zone-title">
+              <span class="active-badge-dot"></span>
+              <span id="active-stage-label">⚡ 現在進行中</span>
+              <span class="wip-pill">單一焦點位 · 拖入新任務自動將前任務移至排隊中</span>
+            </div>
+            <div id="active-zone-meta" class="active-zone-meta"></div>
+          </div>
+          <div id="active-slot-body" class="active-slot-body"></div>
+          <div id="active-drop-overlay" class="active-drop-overlay hidden">
+            <div id="active-drop-message">⚡ 放開立即開始計時</div>
+          </div>
+        </div>
+
+        <!-- Multi-Stage Board Lanes -->
+        <div class="board-toolbar">
+          <div class="board-toolbar-left">
+            <span class="board-heading">各階段任務看板</span>
+            <span id="active-filter-indicator" class="filter-pill hidden"></span>
+          </div>
+          <div class="board-toolbar-right">
+            <button id="btn-board-add-stage" class="btn btn-ghost btn-sm">＋ 新增自定義階段</button>
+          </div>
+        </div>
+
+        <div id="board-lanes" class="board-lanes"></div>
+      </section>
+
+      <div class="splitter" data-splitter="right" title="拖曳調整右視窗寬度"></div>
+
+      <!-- RIGHT PANE: Task Inspector / Dynamic Fields / Time Sessions / Today Summary -->
+      <aside id="right-pane" class="pane right-pane">
+        <div id="inspector-empty" class="inspector-overview"></div>
+        <div id="inspector-content" class="inspector-content hidden"></div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Modal Backdrop & Container -->
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div id="modal-dialog" class="modal-dialog" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h2 id="modal-title">標題</h2>
+        <button id="modal-close" class="btn-icon" aria-label="關閉">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

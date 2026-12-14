@@ -1,0 +1,1753 @@
+/* Work Process Tracker — 3-Pane Interactive Frontend */
+
+const STATE = {
+  stages: [],
+  fields: [],
+  tasks: [],
+  summary: null,
+  selectedTaskId: null,
+  selectedTaskDetail: null,
+  inspectorTab: "sessions",
+  filters: {
+    search: "",
+    priority: null,
+    stageFocus: null,
+  },
+  draggingTaskId: null,
+  theme: "dark",
+};
+
+const PRIORITY_META = {
+  urgent: { label: "緊急", icon: "🔴" },
+  high: { label: "高", icon: "🟠" },
+  medium: { label: "中", icon: "🔵" },
+  low: { label: "低", icon: "⚪" },
+};
+
+const FIELD_TYPE_LABELS = {
+  text: "文字",
+  number: "數字",
+  date: "日期",
+  datetime: "日期時間",
+  select: "單選",
+  multiselect: "多選",
+  checkbox: "勾選",
+  url: "網址",
+};
+
+const END_REASON_LABELS = {
+  bumped_by_new_task: "被新任務移至排隊",
+  moved_stage: "移動階段",
+  completed: "任務完成",
+  paused: "手動暫停",
+  manual_stop: "手動停止",
+};
+
+const COLOR_PRESETS = [
+  "#3b82f6", "#6366f1", "#8b5cf6", "#ec4899",
+  "#ef4444", "#f97316", "#f59e0b", "#10b981",
+  "#14b8a6", "#06b6d4", "#64748b",
+];
+
+// ---------------------------------------------------------------------------
+// API Helpers
+// ---------------------------------------------------------------------------
+
+async function api(path, options = {}) {
+  const opts = {
+    headers: { "Content-Type": "application/json" },
+    ...options,
+  };
+  if (opts.body && typeof opts.body !== "string") {
+    opts.body = JSON.stringify(opts.body);
+  }
+  const resp = await fetch(path, opts);
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data.error || `HTTP ${resp.status}`);
+  }
+  return data;
+}
+
+// ---------------------------------------------------------------------------
+// Formatting Utilities
+// ---------------------------------------------------------------------------
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function formatDuration(totalSeconds) {
+  const secs = Math.max(0, Math.floor(totalSeconds || 0));
+  const h = Math.floor(secs / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  const s = secs % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+function formatDurationCompact(totalSeconds) {
+  const secs = Math.max(0, Math.floor(totalSeconds || 0));
+  if (secs < 60) return `${secs}s`;
+  const h = Math.floor(secs / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m ${secs % 60}s`;
+}
+
+function formatDateTime(isoStr) {
+  if (!isoStr) return "—";
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return isoStr;
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function formatShortDateTime(isoStr) {
+  if (!isoStr) return "";
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return isoStr;
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function toDatetimeLocalValue(isoStr) {
+  if (!isoStr) return "";
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function fromDatetimeLocalValue(val) {
+  if (!val) return null;
+  const d = new Date(val);
+  if (Number.isNaN(d.getTime())) return val;
+  const pad = (n) => String(n).padStart(2, "0");
+  const offsetMin = -d.getTimezoneOffset();
+  const sign = offsetMin >= 0 ? "+" : "-";
+  const absMin = Math.abs(offsetMin);
+  const offH = pad(Math.floor(absMin / 60));
+  const offM = pad(absMin % 60);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:00${sign}${offH}:${offM}`;
+}
+
+function getLiveSessionSeconds(session) {
+  if (!session || !session.started_at) return 0;
+  if (session.ended_at) return session.duration_seconds || 0;
+  const startMs = new Date(session.started_at).getTime();
+  return Math.max(0, Math.floor((Date.now() - startMs) / 1000));
+}
+
+function getLiveTaskTotalSeconds(task) {
+  const base = task.total_active_seconds || 0;
+  if (task.active_session && !task.active_session.ended_at) {
+    return base + getLiveSessionSeconds(task.active_session);
+  }
+  return base;
+}
+
+function getStageById(id) {
+  return STATE.stages.find((s) => s.id === id);
+}
+
+function getActiveStage() {
+  return STATE.stages.find((s) => s.kind === "active");
+}
+
+function getStageByKind(kind) {
+  return STATE.stages.find((s) => s.kind === kind);
+}
+
+function getActiveTask() {
+  const activeStage = getActiveStage();
+  if (!activeStage) return null;
+  return STATE.tasks.find((t) => t.stage_id === activeStage.id) || null;
+}
+
+// ---------------------------------------------------------------------------
+// Toast Notifications
+// ---------------------------------------------------------------------------
+
+function showToast(message, type = "info", durationMs = 3600) {
+  const container = document.getElementById("toast-container");
+  const el = document.createElement("div");
+  el.className = `toast ${type}`;
+  el.textContent = message;
+  container.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = "0";
+    el.style.transform = "translateY(8px)";
+    el.style.transition = "opacity 0.2s, transform 0.2s";
+    setTimeout(() => el.remove(), 220);
+  }, durationMs);
+}
+
+// ---------------------------------------------------------------------------
+// Data Loading & Sync
+// ---------------------------------------------------------------------------
+
+async function loadBootstrap(preserveSelection = true) {
+  const data = await api("/api/bootstrap");
+  STATE.stages = data.stages;
+  STATE.fields = data.fields;
+  STATE.tasks = data.tasks;
+  STATE.summary = data.summary;
+
+  if (data.summary && data.summary.theme) {
+    applyTheme(data.summary.theme, false);
+  }
+
+  if (preserveSelection && STATE.selectedTaskId) {
+    const stillExists = STATE.tasks.some((t) => t.id === STATE.selectedTaskId);
+    if (stillExists) {
+      await loadTaskDetail(STATE.selectedTaskId, false);
+    } else {
+      STATE.selectedTaskId = null;
+      STATE.selectedTaskDetail = null;
+    }
+  }
+
+  renderAll();
+}
+
+async function loadTaskDetail(taskId, shouldRender = true) {
+  STATE.selectedTaskId = taskId;
+  const res = await api(`/api/tasks/${encodeURIComponent(taskId)}`);
+  STATE.selectedTaskDetail = res.task;
+  // Sync summary version in STATE.tasks
+  const idx = STATE.tasks.findIndex((t) => t.id === taskId);
+  if (idx >= 0) STATE.tasks[idx] = { ...STATE.tasks[idx], ...res.task };
+  if (shouldRender) {
+    renderBoardSelection();
+    renderRightPane();
+  }
+}
+
+function getFilteredTasks() {
+  const q = STATE.filters.search.trim().toLowerCase();
+  const prio = STATE.filters.priority;
+  return STATE.tasks.filter((t) => {
+    if (prio && t.priority !== prio) return false;
+    if (q) {
+      const hay = `${t.title} ${t.description} ${JSON.stringify(t.custom_fields || {})}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Core Drag & Drop + Move Engine
+// ---------------------------------------------------------------------------
+
+async function moveTaskToStage(taskId, targetStageId, position = null) {
+  const prevActive = getActiveTask();
+  const targetStage = getStageById(targetStageId);
+  const task = STATE.tasks.find((t) => t.id === taskId);
+  if (!task || !targetStage) return;
+
+  try {
+    const res = await api(`/api/tasks/${encodeURIComponent(taskId)}/move`, {
+      method: "POST",
+      body: { stage_id: targetStageId, position, reason: "manual_drag" },
+    });
+
+    if (res.bumped_task) {
+      const queueStage = getStageByKind("queue");
+      showToast(
+        `⚡ 已開始「${res.task.title}」計時！原進行中的「${res.bumped_task.title}」已結算耗時並移至「${queueStage ? queueStage.name : "排隊中"}」。`,
+        "warning",
+        4800
+      );
+    } else if (targetStage.kind === "active" && (!prevActive || prevActive.id !== taskId)) {
+      showToast(`⚡ 已開始「${res.task.title}」並自動啟動計時`, "success");
+    } else if (targetStage.kind === "done") {
+      showToast(`✅ 「${res.task.title}」已完成，累計花費 ${formatDuration(res.task.total_active_seconds)}`, "success");
+    }
+
+    await loadBootstrap(true);
+  } catch (err) {
+    showToast(`移動任務失敗：${err.message}`, "error");
+  }
+}
+
+function attachCardDragEvents(el, taskId) {
+  el.setAttribute("draggable", "true");
+  el.dataset.taskId = taskId;
+
+  el.addEventListener("dragstart", (e) => {
+    STATE.draggingTaskId = taskId;
+    el.classList.add("dragging");
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", taskId);
+  });
+
+  el.addEventListener("dragend", () => {
+    STATE.draggingTaskId = null;
+    el.classList.remove("dragging");
+    clearAllDragHighlights();
+  });
+}
+
+function clearAllDragHighlights() {
+  document.querySelectorAll(".drag-over").forEach((el) => el.classList.remove("drag-over"));
+  const overlay = document.getElementById("active-drop-overlay");
+  if (overlay) overlay.classList.add("hidden");
+}
+
+function setupActiveZoneDrop() {
+  const zone = document.getElementById("active-focus-zone");
+  const overlay = document.getElementById("active-drop-overlay");
+  const msgEl = document.getElementById("active-drop-message");
+
+  zone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    zone.classList.add("drag-over");
+
+    const activeTask = getActiveTask();
+    const draggingId = STATE.draggingTaskId;
+    const queueStage = getStageByKind("queue");
+    if (activeTask && draggingId && activeTask.id !== draggingId) {
+      msgEl.textContent = `⚡ 放開切換進行中任務 — 原任務「${activeTask.title}」將自動結算時間並移至「${queueStage ? queueStage.name : "排隊中"}」`;
+    } else {
+      msgEl.textContent = "⚡ 放開將此任務設為「現在進行中」並自動開始計時";
+    }
+    overlay.classList.remove("hidden");
+  });
+
+  zone.addEventListener("dragleave", (e) => {
+    if (!zone.contains(e.relatedTarget)) {
+      zone.classList.remove("drag-over");
+      overlay.classList.add("hidden");
+    }
+  });
+
+  zone.addEventListener("drop", async (e) => {
+    e.preventDefault();
+    clearAllDragHighlights();
+    const taskId = e.dataTransfer.getData("text/plain") || STATE.draggingTaskId;
+    const activeStage = getActiveStage();
+    if (taskId && activeStage) {
+      await moveTaskToStage(taskId, activeStage.id, 0);
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Rendering
+// ---------------------------------------------------------------------------
+
+function renderAll() {
+  renderTopbarActivePill();
+  renderLeftPane();
+  renderActiveFocusZone();
+  renderBoardLanes();
+  renderRightPane();
+}
+
+function renderBoardSelection() {
+  document.querySelectorAll("[data-task-id]").forEach((el) => {
+    el.classList.toggle("selected", el.dataset.taskId === STATE.selectedTaskId);
+  });
+}
+
+function renderTopbarActivePill() {
+  const pill = document.getElementById("mini-active-pill");
+  const titleEl = document.getElementById("mini-active-title");
+  const timerEl = document.getElementById("mini-active-timer");
+  const activeTask = getActiveTask();
+
+  if (!activeTask) {
+    pill.classList.add("hidden");
+    return;
+  }
+  pill.classList.remove("hidden");
+  titleEl.textContent = activeTask.title;
+  const secs = activeTask.active_session
+    ? getLiveSessionSeconds(activeTask.active_session)
+    : activeTask.total_active_seconds;
+  timerEl.textContent = formatDuration(secs);
+  pill.onclick = () => loadTaskDetail(activeTask.id);
+}
+
+function renderLeftPane() {
+  // Stats
+  const activeTask = getActiveTask();
+  let todaySecs = STATE.summary ? STATE.summary.today_active_seconds : 0;
+  if (STATE.summary && STATE.summary.today_sessions) {
+    // Recompute live delta for any running session
+    todaySecs = STATE.summary.today_sessions.reduce((acc, s) => {
+      if (!s.ended_at) return acc + getLiveSessionSeconds(s);
+      return acc + (s.duration_seconds || 0);
+    }, 0);
+  }
+  document.getElementById("stat-today-time").textContent = formatDuration(todaySecs);
+  document.getElementById("stat-total-tasks").textContent = String(STATE.tasks.length);
+
+  // Stage Nav List (supports drop!)
+  const stageList = document.getElementById("stage-nav-list");
+  stageList.innerHTML = "";
+
+  const counts = {};
+  for (const t of STATE.tasks) {
+    counts[t.stage_id] = (counts[t.stage_id] || 0) + 1;
+  }
+
+  for (const st of STATE.stages) {
+    const li = document.createElement("li");
+    li.className = `nav-item ${STATE.filters.stageFocus === st.id ? "active" : ""}`;
+    li.dataset.stageId = st.id;
+    li.innerHTML = `
+      <span class="stage-dot" style="background:${escapeHtml(st.color)}"></span>
+      <span>${escapeHtml(st.icon || "")}</span>
+      <span class="nav-item-name">${escapeHtml(st.name)}</span>
+      <span class="nav-item-actions">
+        <button class="btn-icon stage-edit-btn" title="編輯階段">✎</button>
+      </span>
+      <span class="nav-item-count mono">${counts[st.id] || 0}</span>
+    `;
+
+    li.addEventListener("click", (e) => {
+      if (e.target.closest(".stage-edit-btn")) return;
+      if (st.kind === "active") {
+        if (activeTask) loadTaskDetail(activeTask.id);
+        return;
+      }
+      STATE.filters.stageFocus = STATE.filters.stageFocus === st.id ? null : st.id;
+      renderLeftPane();
+      renderBoardLanes();
+    });
+
+    li.querySelector(".stage-edit-btn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      openStageModal(st);
+    });
+
+    // Drop target on sidebar stage item!
+    li.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      li.classList.add("drag-over");
+    });
+    li.addEventListener("dragleave", () => li.classList.remove("drag-over"));
+    li.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      li.classList.remove("drag-over");
+      const taskId = e.dataTransfer.getData("text/plain") || STATE.draggingTaskId;
+      if (taskId) await moveTaskToStage(taskId, st.id);
+    });
+
+    stageList.appendChild(li);
+  }
+
+  // Dynamic Fields Registry List
+  const fieldList = document.getElementById("field-nav-list");
+  fieldList.innerHTML = "";
+  for (const f of STATE.fields) {
+    const li = document.createElement("li");
+    li.className = "field-item";
+    li.innerHTML = `
+      <span class="field-item-name" title="鍵值: ${escapeHtml(f.field_key)}">${escapeHtml(f.label)}</span>
+      <span class="field-type-badge">${FIELD_TYPE_LABELS[f.field_type] || f.field_type}</span>
+      <button class="btn-icon field-eye-btn" title="${f.show_on_card ? "目前顯示於卡片（點擊隱藏）" : "目前未顯示於卡片（點擊顯示）"}">${f.show_on_card ? "👁" : "︶"}</button>
+      <button class="btn-icon field-edit-btn" title="編輯欄位">✎</button>
+    `;
+
+    li.querySelector(".field-eye-btn").addEventListener("click", async () => {
+      await api(`/api/fields/${encodeURIComponent(f.id)}`, {
+        method: "PATCH",
+        body: { show_on_card: !f.show_on_card },
+      });
+      await loadBootstrap(true);
+    });
+
+    li.querySelector(".field-edit-btn").addEventListener("click", () => openFieldModal(f));
+    fieldList.appendChild(li);
+  }
+
+  // Priority filter UI sync
+  document.querySelectorAll("#priority-filter-bar .filter-chip").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.priority === STATE.filters.priority);
+  });
+  const hasFilter = Boolean(STATE.filters.priority || STATE.filters.stageFocus || STATE.filters.search.trim());
+  document.getElementById("btn-clear-filters").classList.toggle("hidden", !hasFilter);
+}
+
+function renderCustomFieldPills(task) {
+  const cf = task.custom_fields || {};
+  const visibleFields = STATE.fields.filter((f) => f.show_on_card);
+  const pills = [];
+
+  for (const f of visibleFields) {
+    const val = cf[f.field_key];
+    if (val === null || val === undefined || val === "" || (Array.isArray(val) && val.length === 0)) {
+      continue;
+    }
+    if (f.field_type === "checkbox") {
+      if (!val) continue;
+      pills.push(`<span class="pill pill-cf">☑ ${escapeHtml(f.label)}</span>`);
+    } else if (Array.isArray(val)) {
+      for (const item of val.slice(0, 3)) {
+        pills.push(`<span class="pill pill-cf">#${escapeHtml(item)}</span>`);
+      }
+    } else {
+      pills.push(`<span class="pill pill-cf">${escapeHtml(f.label)}: ${escapeHtml(val)}</span>`);
+    }
+  }
+  return pills.join("");
+}
+
+function renderActiveFocusZone() {
+  const activeStage = getActiveStage();
+  const labelEl = document.getElementById("active-stage-label");
+  const metaEl = document.getElementById("active-zone-meta");
+  const slotBody = document.getElementById("active-slot-body");
+
+  if (activeStage) {
+    labelEl.textContent = `${activeStage.icon || "⚡"} ${activeStage.name}`;
+  }
+
+  const activeTask = getActiveTask();
+  if (!activeTask) {
+    metaEl.innerHTML = `<span class="hint-text">目前閒置中</span>`;
+    slotBody.innerHTML = `
+      <div class="active-empty-slot">
+        <strong>將下方任一任務卡片拖曳至此</strong>，即可自動標記開始時間並啟動即時碼表<br />
+        <span style="font-size:11.5px;color:var(--text-muted)">也可點擊卡片右上角「▶」快速開始</span>
+      </div>
+    `;
+    return;
+  }
+
+  const isRunning = Boolean(activeTask.active_session && !activeTask.active_session.ended_at);
+  const sessionSecs = isRunning ? getLiveSessionSeconds(activeTask.active_session) : 0;
+  const totalSecs = getLiveTaskTotalSeconds(activeTask);
+  const prio = PRIORITY_META[activeTask.priority] || PRIORITY_META.medium;
+  const queueStage = getStageByKind("queue");
+  const waitingStage = getStageByKind("waiting");
+  const doneStage = getStageByKind("done");
+
+  metaEl.innerHTML = isRunning
+    ? `<span style="color:var(--success);font-weight:700;font-size:12px;">● 計時中（開始於 ${formatShortDateTime(activeTask.active_session.started_at)}）</span>`
+    : `<span style="color:var(--warning);font-weight:700;font-size:12px;">⏸ 已暫停計時</span>`;
+
+  slotBody.innerHTML = `
+    <div id="active-spotlight-card" class="active-card ${STATE.selectedTaskId === activeTask.id ? "selected" : ""}">
+      <div class="active-card-main">
+        <div class="active-card-top">
+          <span class="pill pill-priority-${activeTask.priority}">${prio.icon} ${prio.label}</span>
+          <div class="active-card-title">${escapeHtml(activeTask.title)}</div>
+        </div>
+        <div class="active-card-meta">
+          <span>🚀 首次開始：${formatShortDateTime(activeTask.actual_start_at) || "剛剛"}</span>
+          ${activeTask.planned_end_at ? `<span>📅 預定結束：${formatShortDateTime(activeTask.planned_end_at)}</span>` : ""}
+        </div>
+        <div class="card-badges">
+          ${renderCustomFieldPills(activeTask)}
+        </div>
+      </div>
+
+      <div class="active-card-timer-box">
+        <div class="timer-readout">
+          <div id="active-session-clock" class="timer-session-val mono ${isRunning ? "" : "paused"}">${formatDuration(sessionSecs)}</div>
+          <div class="timer-total-sub mono">累計總耗時：<strong id="active-total-clock">${formatDuration(totalSecs)}</strong></div>
+        </div>
+        <div class="active-card-actions">
+          <div class="active-card-actions-row">
+            <button id="btn-active-toggle" class="btn btn-sm ${isRunning ? "btn-warning" : "btn-primary"}">${isRunning ? "⏸ 暫停" : "▶ 繼續"}</button>
+            ${doneStage ? `<button id="btn-active-done" class="btn btn-sm btn-success">✓ 完成</button>` : ""}
+          </div>
+          <div class="active-card-actions-row">
+            ${queueStage ? `<button id="btn-active-queue" class="btn btn-sm btn-ghost">📥 排隊</button>` : ""}
+            ${waitingStage ? `<button id="btn-active-waiting" class="btn btn-sm btn-ghost">⏳ 等待</button>` : ""}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const cardEl = document.getElementById("active-spotlight-card");
+  attachCardDragEvents(cardEl, activeTask.id);
+  cardEl.addEventListener("click", (e) => {
+    if (e.target.closest("button")) return;
+    loadTaskDetail(activeTask.id);
+  });
+
+  document.getElementById("btn-active-toggle").addEventListener("click", async () => {
+    const res = await api(`/api/tasks/${encodeURIComponent(activeTask.id)}/toggle-timer`, { method: "POST" });
+    showToast(res.action === "paused" ? "⏸ 已暫停計時並紀錄時段" : "▶ 已恢復計時", "info");
+    await loadBootstrap(true);
+  });
+
+  const doneBtn = document.getElementById("btn-active-done");
+  if (doneBtn && doneStage) {
+    doneBtn.addEventListener("click", () => moveTaskToStage(activeTask.id, doneStage.id));
+  }
+  const qBtn = document.getElementById("btn-active-queue");
+  if (qBtn && queueStage) {
+    qBtn.addEventListener("click", () => moveTaskToStage(activeTask.id, queueStage.id));
+  }
+  const wBtn = document.getElementById("btn-active-waiting");
+  if (wBtn && waitingStage) {
+    wBtn.addEventListener("click", () => moveTaskToStage(activeTask.id, waitingStage.id));
+  }
+}
+
+function renderBoardLanes() {
+  const container = document.getElementById("board-lanes");
+  container.innerHTML = "";
+
+  const filteredTasks = getFilteredTasks();
+  const filterIndicator = document.getElementById("active-filter-indicator");
+  const filterParts = [];
+  if (STATE.filters.search.trim()) filterParts.push(`搜尋「${STATE.filters.search.trim()}」`);
+  if (STATE.filters.priority) filterParts.push(`優先級：${PRIORITY_META[STATE.filters.priority].label}`);
+  if (STATE.filters.stageFocus) {
+    const fs = getStageById(STATE.filters.stageFocus);
+    if (fs) filterParts.push(`僅顯示階段：${fs.name}`);
+  }
+  if (filterParts.length > 0) {
+    filterIndicator.textContent = filterParts.join(" · ");
+    filterIndicator.classList.remove("hidden");
+  } else {
+    filterIndicator.classList.add("hidden");
+  }
+
+  const nonActiveStages = STATE.stages.filter((s) => s.kind !== "active");
+  const stagesToRender = STATE.filters.stageFocus
+    ? nonActiveStages.filter((s) => s.id === STATE.filters.stageFocus)
+    : nonActiveStages;
+
+  const activeStage = getActiveStage();
+
+  for (const st of stagesToRender) {
+    const laneTasks = filteredTasks
+      .filter((t) => t.stage_id === st.id)
+      .sort((a, b) => a.position - b.position);
+
+    const lane = document.createElement("div");
+    lane.className = "lane";
+    lane.dataset.stageId = st.id;
+
+    lane.innerHTML = `
+      <div class="lane-header" style="border-top: 3px solid ${escapeHtml(st.color)}; border-radius: 13px 13px 0 0;">
+        <div class="lane-title-wrap">
+          <span>${escapeHtml(st.icon || "")}</span>
+          <span class="lane-title">${escapeHtml(st.name)}</span>
+          <span class="lane-count mono">${laneTasks.length}</span>
+        </div>
+        <div style="display:flex;gap:2px;">
+          <button class="btn-icon lane-add-btn" title="在此階段新增任務">＋</button>
+          <button class="btn-icon lane-edit-btn" title="編輯階段">⋯</button>
+        </div>
+      </div>
+      <div class="lane-body"></div>
+    `;
+
+    lane.querySelector(".lane-add-btn").addEventListener("click", () => openCreateTaskModal(st.id));
+    lane.querySelector(".lane-edit-btn").addEventListener("click", () => openStageModal(st));
+
+    const body = lane.querySelector(".lane-body");
+
+    if (laneTasks.length === 0) {
+      body.innerHTML = `<div class="lane-empty">拖曳卡片至此或點擊「＋」新增</div>`;
+    } else {
+      for (const task of laneTasks) {
+        const card = document.createElement("div");
+        card.className = `task-card priority-${task.priority} ${STATE.selectedTaskId === task.id ? "selected" : ""}`;
+
+        const prio = PRIORITY_META[task.priority] || PRIORITY_META.medium;
+        const totalSecs = getLiveTaskTotalSeconds(task);
+        const scheduleStr = task.planned_start_at || task.planned_end_at
+          ? `${formatShortDateTime(task.planned_start_at) || "?"} ~ ${formatShortDateTime(task.planned_end_at) || "?"}`
+          : "";
+
+        card.innerHTML = `
+          <div class="card-top-row">
+            <div class="card-title">${escapeHtml(task.title)}</div>
+            ${activeStage ? `<button class="card-quick-start" title="立刻開始進行（自動計時）">▶</button>` : ""}
+          </div>
+          <div class="card-badges">
+            <span class="pill pill-priority-${task.priority}">${prio.icon} ${prio.label}</span>
+            ${totalSecs > 0 ? `<span class="pill pill-time mono">⏱ ${formatDurationCompact(totalSecs)}</span>` : ""}
+            ${scheduleStr ? `<span class="pill pill-schedule">📅 ${escapeHtml(scheduleStr)}</span>` : ""}
+            ${renderCustomFieldPills(task)}
+          </div>
+        `;
+
+        attachCardDragEvents(card, task.id);
+
+        card.addEventListener("click", (e) => {
+          if (e.target.closest(".card-quick-start")) return;
+          loadTaskDetail(task.id);
+        });
+
+        const quickBtn = card.querySelector(".card-quick-start");
+        if (quickBtn && activeStage) {
+          quickBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            moveTaskToStage(task.id, activeStage.id, 0);
+          });
+        }
+
+        // Allow dropping onto another card to insert before it
+        card.addEventListener("dragover", (e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+        });
+        card.addEventListener("drop", async (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          lane.classList.remove("drag-over");
+          const draggedId = e.dataTransfer.getData("text/plain") || STATE.draggingTaskId;
+          if (!draggedId || draggedId === task.id) return;
+          const idx = laneTasks.findIndex((x) => x.id === task.id);
+          const prevPos = idx > 0 ? laneTasks[idx - 1].position : task.position - 100;
+          const newPos = (prevPos + task.position) / 2;
+          await moveTaskToStage(draggedId, st.id, newPos);
+        });
+
+        body.appendChild(card);
+      }
+    }
+
+    // Lane drop handling
+    lane.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      lane.classList.add("drag-over");
+    });
+    lane.addEventListener("dragleave", (e) => {
+      if (!lane.contains(e.relatedTarget)) {
+        lane.classList.remove("drag-over");
+      }
+    });
+    lane.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      lane.classList.remove("drag-over");
+      const draggedId = e.dataTransfer.getData("text/plain") || STATE.draggingTaskId;
+      if (draggedId) {
+        await moveTaskToStage(draggedId, st.id, null);
+      }
+    });
+
+    container.appendChild(lane);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// RIGHT PANE: Today Overview & Task Inspector
+// ---------------------------------------------------------------------------
+
+function renderRightPane() {
+  const emptyEl = document.getElementById("inspector-empty");
+  const contentEl = document.getElementById("inspector-content");
+
+  if (!STATE.selectedTaskId || !STATE.selectedTaskDetail) {
+    contentEl.classList.add("hidden");
+    emptyEl.classList.remove("hidden");
+    renderTodayOverview(emptyEl);
+    return;
+  }
+
+  emptyEl.classList.add("hidden");
+  contentEl.classList.remove("hidden");
+  renderTaskInspector(contentEl, STATE.selectedTaskDetail);
+}
+
+function renderTodayOverview(container) {
+  const summary = STATE.summary || { today_sessions: [], stage_counts: {}, total_tasks: 0, date: "" };
+  const totalTasks = Math.max(1, STATE.tasks.length);
+
+  let todaySecs = 0;
+  for (const s of summary.today_sessions || []) {
+    todaySecs += s.ended_at ? (s.duration_seconds || 0) : getLiveSessionSeconds(s);
+  }
+
+  const stageBarsHtml = STATE.stages.map((st) => {
+    const cnt = STATE.tasks.filter((t) => t.stage_id === st.id).length;
+    const pct = Math.round((cnt / totalTasks) * 100);
+    return `
+      <div class="stage-bar-row">
+        <span style="width:94px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(st.icon || "")} ${escapeHtml(st.name)}</span>
+        <div class="stage-bar-track">
+          <div class="stage-bar-fill" style="width:${pct}%;background:${escapeHtml(st.color)}"></div>
+        </div>
+        <span class="mono" style="width:24px;text-align:right;color:var(--text-secondary)">${cnt}</span>
+      </div>
+    `;
+  }).join("");
+
+  const sessionsHtml = (summary.today_sessions || []).length === 0
+    ? `<div class="hint-text" style="text-align:center;padding:18px 0;">今日尚無計時紀錄，拖曳卡片到「現在進行中」開始吧！</div>`
+    : (summary.today_sessions || []).map((s) => {
+        const isRunning = !s.ended_at;
+        const dur = isRunning ? getLiveSessionSeconds(s) : (s.duration_seconds || 0);
+        return `
+          <div class="session-item ${isRunning ? "running" : ""}" style="cursor:pointer;" data-open-task="${escapeHtml(s.task_id)}">
+            <div class="session-top">
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(s.task_title)}</span>
+              <span class="mono" style="color:${isRunning ? "var(--success)" : "var(--accent)"}">${isRunning ? "● " : ""}${formatDuration(dur)}</span>
+            </div>
+            <div class="session-meta">
+              ${formatShortDateTime(s.started_at)} → ${isRunning ? "進行中" : formatShortDateTime(s.ended_at)}
+              ${s.end_reason ? ` · ${END_REASON_LABELS[s.end_reason] || s.end_reason}` : ""}
+            </div>
+          </div>
+        `;
+      }).join("");
+
+  container.innerHTML = `
+    <div class="inspector-header">
+      <div>
+        <div style="font-size:15.5px;font-weight:700;">📊 今日工作總覽</div>
+        <div class="hint-text">${escapeHtml(summary.date || "")} · 點選任一卡片可檢視與編輯詳情</div>
+      </div>
+    </div>
+
+    <div class="inspector-block">
+      <div class="block-title">今日累積專注時間</div>
+      <div id="overview-today-clock" class="mono" style="font-size:28px;font-weight:800;color:var(--accent);">${formatDuration(todaySecs)}</div>
+      <div class="hint-text">共 ${(summary.today_sessions || []).length} 段專注計時紀錄</div>
+    </div>
+
+    <div class="inspector-block">
+      <div class="block-title">各階段任務分佈</div>
+      <div style="display:flex;flex-direction:column;gap:7px;">${stageBarsHtml}</div>
+    </div>
+
+    <div class="inspector-block">
+      <div class="block-title">今日計時時間軸</div>
+      <div class="timeline-list">${sessionsHtml}</div>
+    </div>
+  `;
+
+  container.querySelectorAll("[data-open-task]").forEach((el) => {
+    el.addEventListener("click", () => loadTaskDetail(el.dataset.openTask));
+  });
+}
+
+function renderTaskInspector(container, task) {
+  const activeStage = getActiveStage();
+  const doneStage = getStageByKind("done");
+  const isActive = activeStage && task.stage_id === activeStage.id;
+  const totalSecs = getLiveTaskTotalSeconds(task);
+
+  const stageOptions = STATE.stages.map(
+    (s) => `<option value="${escapeHtml(s.id)}" ${s.id === task.stage_id ? "selected" : ""}>${escapeHtml(s.icon || "")} ${escapeHtml(s.name)}</option>`
+  ).join("");
+
+  const prioOptions = Object.entries(PRIORITY_META).map(
+    ([k, v]) => `<option value="${k}" ${k === task.priority ? "selected" : ""}>${v.icon} ${v.label}</option>`
+  ).join("");
+
+  // Dynamic Custom Fields HTML
+  const cfHtml = renderInspectorCustomFieldsHtml(task);
+
+  // Sessions or Transitions HTML
+  let historyHtml = "";
+  if (STATE.inspectorTab === "sessions") {
+    const sessions = task.sessions || [];
+    if (sessions.length === 0) {
+      historyHtml = `<div class="hint-text" style="text-align:center;padding:12px;">尚無工作時段紀錄，拖入「現在進行中」即可自動計時。</div>`;
+    } else {
+      historyHtml = sessions.map((s) => {
+        const running = !s.ended_at;
+        const dur = running ? getLiveSessionSeconds(s) : (s.duration_seconds || 0);
+        const reasonText = s.end_reason
+          ? (s.end_reason === "bumped_by_new_task" && s.bumped_by_title
+            ? `被「${s.bumped_by_title}」移至排隊`
+            : (END_REASON_LABELS[s.end_reason] || s.end_reason))
+          : "計時中";
+        return `
+          <div class="session-item ${running ? "running" : ""}">
+            <div class="session-top">
+              <span class="mono">${formatShortDateTime(s.started_at)} → ${running ? "進行中" : formatShortDateTime(s.ended_at)}</span>
+              <span class="mono" style="color:${running ? "var(--success)" : "var(--accent)"}">${formatDuration(dur)}</span>
+            </div>
+            <div class="session-meta">狀態：${escapeHtml(reasonText)}</div>
+            <input class="session-note-input" data-session-note="${escapeHtml(s.id)}" type="text" placeholder="添加此時段備註（按 Enter 儲存）..." value="${escapeHtml(s.note || "")}" />
+          </div>
+        `;
+      }).join("");
+    }
+  } else {
+    const transitions = task.transitions || [];
+    if (transitions.length === 0) {
+      historyHtml = `<div class="hint-text" style="text-align:center;padding:12px;">尚無狀態流轉紀錄</div>`;
+    } else {
+      historyHtml = transitions.map((tr) => `
+        <div class="session-item">
+          <div class="session-top">
+            <span>${escapeHtml(tr.from_stage_name || "建立")} → <strong>${escapeHtml(tr.to_stage_name || tr.to_stage_id)}</strong></span>
+          </div>
+          <div class="session-meta mono">${formatDateTime(tr.transitioned_at)} · ${escapeHtml(tr.reason)}</div>
+        </div>
+      `).join("");
+    }
+  }
+
+  container.innerHTML = `
+    <div class="inspector-header">
+      <span class="hint-text mono">${escapeHtml(task.id)}</span>
+      <div style="display:flex;gap:6px;">
+        <button id="btn-inspector-close" class="btn btn-sm btn-ghost">← 總覽</button>
+        <button id="btn-inspector-delete" class="btn btn-sm btn-danger">🗑 刪除</button>
+      </div>
+    </div>
+
+    <input id="insp-title" class="inspector-title-input" type="text" value="${escapeHtml(task.title)}" placeholder="任務標題" />
+
+    <div class="form-grid-2">
+      <div class="form-group">
+        <label>目前階段</label>
+        <select id="insp-stage">${stageOptions}</select>
+      </div>
+      <div class="form-group">
+        <label>優先級</label>
+        <select id="insp-priority">${prioOptions}</select>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:8px;">
+      ${!isActive && activeStage ? `<button id="btn-insp-start" class="btn btn-primary btn-sm" style="flex:1;">⚡ 設為現在進行中</button>` : ""}
+      ${doneStage && task.stage_id !== doneStage.id ? `<button id="btn-insp-done" class="btn btn-success btn-sm" style="flex:1;">✓ 標記已完成</button>` : ""}
+    </div>
+
+    <!-- Time & Schedule Block -->
+    <div class="inspector-block">
+      <div class="block-title-row">
+        <span class="block-title">⏱ 起訖時間與花費工時</span>
+      </div>
+      <div class="time-summary-row">
+        <div class="time-kpi">
+          <div class="time-kpi-label">累計耗時</div>
+          <div id="insp-total-clock" class="time-kpi-val mono" style="color:var(--accent)">${formatDuration(totalSecs)}</div>
+        </div>
+        <div class="time-kpi">
+          <div class="time-kpi-label">首次開始</div>
+          <div class="time-kpi-val mono">${formatShortDateTime(task.actual_start_at) || "—"}</div>
+        </div>
+        <div class="time-kpi">
+          <div class="time-kpi-label">完成時間</div>
+          <div class="time-kpi-val mono">${formatShortDateTime(task.actual_end_at) || "—"}</div>
+        </div>
+      </div>
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label>預定開始時間</label>
+          <input id="insp-planned-start" type="datetime-local" value="${toDatetimeLocalValue(task.planned_start_at)}" />
+        </div>
+        <div class="form-group">
+          <label>預定結束時間</label>
+          <input id="insp-planned-end" type="datetime-local" value="${toDatetimeLocalValue(task.planned_end_at)}" />
+        </div>
+      </div>
+    </div>
+
+    <!-- Description -->
+    <div class="form-group">
+      <label>任務描述 / 備註</label>
+      <textarea id="insp-desc" placeholder="記錄任務細節、驗收條件或相關筆記...">${escapeHtml(task.description || "")}</textarea>
+    </div>
+
+    <!-- Dynamic Custom Fields Block -->
+    <div class="inspector-block">
+      <div class="block-title-row">
+        <span class="block-title">🧩 動態自定義欄位</span>
+        <button id="btn-insp-new-field" class="btn-mini">＋ 定義新欄位</button>
+      </div>
+      <div id="insp-custom-fields" style="display:flex;flex-direction:column;gap:9px;">
+        ${cfHtml}
+      </div>
+      <div class="adhoc-row" title="直接輸入任意新欄位名稱與值，立即無痛寫入並自動註冊到資料庫">
+        <input id="adhoc-key" type="text" placeholder="新欄位名（如：客戶）" />
+        <input id="adhoc-val" type="text" placeholder="欄位值" />
+        <button id="btn-adhoc-insert" class="btn btn-sm btn-primary" title="無痛新增並寫入">＋插入</button>
+      </div>
+    </div>
+
+    <!-- Work Sessions & Transition Log -->
+    <div class="inspector-block">
+      <div class="tabs">
+        <button class="tab-btn ${STATE.inspectorTab === "sessions" ? "active" : ""}" data-tab="sessions">工時起訖紀錄 (${(task.sessions || []).length})</button>
+        <button class="tab-btn ${STATE.inspectorTab === "transitions" ? "active" : ""}" data-tab="transitions">階段流轉 (${(task.transitions || []).length})</button>
+      </div>
+      <div class="timeline-list">${historyHtml}</div>
+    </div>
+  `;
+
+  bindInspectorEvents(container, task);
+}
+
+function renderInspectorCustomFieldsHtml(task) {
+  const cf = task.custom_fields || {};
+  if (STATE.fields.length === 0) {
+    return `<div class="hint-text">尚未定義自定義欄位，可點擊上方「＋ 定義新欄位」或在下方直接無痛插入！</div>`;
+  }
+
+  return STATE.fields.map((f) => {
+    const val = cf[f.field_key];
+    const keyAttr = escapeHtml(f.field_key);
+
+    if (f.field_type === "checkbox") {
+      return `
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+          <input type="checkbox" data-cf-key="${keyAttr}" data-cf-type="checkbox" ${val ? "checked" : ""} />
+          <span>${escapeHtml(f.label)}</span>
+        </label>
+      `;
+    }
+
+    if (f.field_type === "select") {
+      const opts = [`<option value="">（未選擇）</option>`].concat(
+        (f.options || []).map((o) => `<option value="${escapeHtml(o)}" ${val === o ? "selected" : ""}>${escapeHtml(o)}</option>`)
+      ).join("");
+      return `
+        <div class="form-group">
+          <label>${escapeHtml(f.label)}</label>
+          <select data-cf-key="${keyAttr}" data-cf-type="select">${opts}</select>
+        </div>
+      `;
+    }
+
+    if (f.field_type === "multiselect") {
+      const selectedArr = Array.isArray(val) ? val : [];
+      const allOpts = Array.from(new Set([...(f.options || []), ...selectedArr]));
+      const chips = allOpts.map((o) => {
+        const isSel = selectedArr.includes(o);
+        return `<button type="button" class="multi-chip ${isSel ? "selected" : ""}" data-cf-multi="${keyAttr}" data-opt="${escapeHtml(o)}">${escapeHtml(o)}</button>`;
+      }).join("");
+      return `
+        <div class="form-group">
+          <label>${escapeHtml(f.label)}</label>
+          <div class="multi-chips">${chips}</div>
+          <input type="text" data-cf-multi-add="${keyAttr}" placeholder="輸入新選項按 Enter 添加..." style="margin-top:4px;padding:4px 8px;font-size:12px;" />
+        </div>
+      `;
+    }
+
+    if (f.field_type === "url") {
+      return `
+        <div class="form-group">
+          <label>${escapeHtml(f.label)} ${val ? `<a href="${escapeHtml(val)}" target="_blank" rel="noopener" style="color:var(--accent);margin-left:6px;">↗ 開啟連結</a>` : ""}</label>
+          <input type="url" data-cf-key="${keyAttr}" data-cf-type="url" value="${escapeHtml(val ?? "")}" placeholder="https://..." />
+        </div>
+      `;
+    }
+
+    const inputType = f.field_type === "number"
+      ? "number"
+      : f.field_type === "date"
+        ? "date"
+        : f.field_type === "datetime"
+          ? "datetime-local"
+          : "text";
+
+    const displayVal = f.field_type === "datetime" ? toDatetimeLocalValue(val) : (val ?? "");
+
+    return `
+      <div class="form-group">
+        <label>${escapeHtml(f.label)}</label>
+        <input type="${inputType}" ${f.field_type === "number" ? 'step="any"' : ""} data-cf-key="${keyAttr}" data-cf-type="${f.field_type}" value="${escapeHtml(displayVal)}" />
+      </div>
+    `;
+  }).join("");
+}
+
+function bindInspectorEvents(container, task) {
+  const savePatch = async (patch) => {
+    try {
+      await api(`/api/tasks/${encodeURIComponent(task.id)}`, {
+        method: "PATCH",
+        body: patch,
+      });
+      await loadBootstrap(true);
+    } catch (err) {
+      showToast(`更新失敗：${err.message}`, "error");
+    }
+  };
+
+  container.querySelector("#btn-inspector-close").addEventListener("click", () => {
+    STATE.selectedTaskId = null;
+    STATE.selectedTaskDetail = null;
+    renderBoardSelection();
+    renderRightPane();
+  });
+
+  container.querySelector("#btn-inspector-delete").addEventListener("click", async () => {
+    if (!confirm(`確定要刪除任務「${task.title}」及其所有工時紀錄嗎？`)) return;
+    await api(`/api/tasks/${encodeURIComponent(task.id)}`, { method: "DELETE" });
+    STATE.selectedTaskId = null;
+    STATE.selectedTaskDetail = null;
+    showToast(`已刪除任務「${task.title}」`, "info");
+    await loadBootstrap(false);
+  });
+
+  container.querySelector("#insp-title").addEventListener("change", (e) => {
+    const val = e.target.value.trim();
+    if (val) savePatch({ title: val });
+  });
+
+  container.querySelector("#insp-stage").addEventListener("change", (e) => {
+    moveTaskToStage(task.id, e.target.value);
+  });
+
+  container.querySelector("#insp-priority").addEventListener("change", (e) => {
+    savePatch({ priority: e.target.value });
+  });
+
+  container.querySelector("#insp-planned-start").addEventListener("change", (e) => {
+    savePatch({ planned_start_at: fromDatetimeLocalValue(e.target.value) });
+  });
+
+  container.querySelector("#insp-planned-end").addEventListener("change", (e) => {
+    savePatch({ planned_end_at: fromDatetimeLocalValue(e.target.value) });
+  });
+
+  container.querySelector("#insp-desc").addEventListener("change", (e) => {
+    savePatch({ description: e.target.value });
+  });
+
+  const startBtn = container.querySelector("#btn-insp-start");
+  if (startBtn) {
+    startBtn.addEventListener("click", () => {
+      const activeStage = getActiveStage();
+      if (activeStage) moveTaskToStage(task.id, activeStage.id, 0);
+    });
+  }
+
+  const doneBtn = container.querySelector("#btn-insp-done");
+  if (doneBtn) {
+    doneBtn.addEventListener("click", () => {
+      const doneStage = getStageByKind("done");
+      if (doneStage) moveTaskToStage(task.id, doneStage.id);
+    });
+  }
+
+  container.querySelector("#btn-insp-new-field").addEventListener("click", () => openFieldModal(null));
+
+  // Standard dynamic field inputs
+  container.querySelectorAll("[data-cf-key]").forEach((input) => {
+    input.addEventListener("change", () => {
+      const key = input.dataset.cfKey;
+      const type = input.dataset.cfType;
+      let val;
+      if (type === "checkbox") val = input.checked;
+      else if (type === "number") val = input.value === "" ? null : Number(input.value);
+      else if (type === "datetime") val = fromDatetimeLocalValue(input.value);
+      else val = input.value;
+      savePatch({ custom_fields: { [key]: val } });
+    });
+  });
+
+  // Multiselect toggle chips
+  container.querySelectorAll("[data-cf-multi]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const key = btn.dataset.cfMulti;
+      const opt = btn.dataset.opt;
+      const current = Array.isArray(task.custom_fields?.[key]) ? [...task.custom_fields[key]] : [];
+      const idx = current.indexOf(opt);
+      if (idx >= 0) current.splice(idx, 1);
+      else current.push(opt);
+      savePatch({ custom_fields: { [key]: current } });
+    });
+  });
+
+  // Multiselect add new option
+  container.querySelectorAll("[data-cf-multi-add]").forEach((input) => {
+    input.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      const val = input.value.trim();
+      if (!val) return;
+      const key = input.dataset.cfMultiAdd;
+      const current = Array.isArray(task.custom_fields?.[key]) ? [...task.custom_fields[key]] : [];
+      if (!current.includes(val)) current.push(val);
+      savePatch({ custom_fields: { [key]: current } });
+    });
+  });
+
+  // Painless Ad-hoc dynamic field insert right on task!
+  const doAdhocInsert = async () => {
+    const kEl = container.querySelector("#adhoc-key");
+    const vEl = container.querySelector("#adhoc-val");
+    const k = kEl.value.trim();
+    const rawV = vEl.value.trim();
+    if (!k) {
+      showToast("請輸入新欄位名稱", "warning");
+      return;
+    }
+    let parsedVal = rawV;
+    if (rawV !== "" && !Number.isNaN(Number(rawV))) {
+      parsedVal = Number(rawV);
+    }
+    await savePatch({ custom_fields: { [k]: parsedVal }, auto_register_fields: true });
+    showToast(`✨ 已無痛新增欄位「${k}」並寫入資料庫`, "success");
+  };
+
+  container.querySelector("#btn-adhoc-insert").addEventListener("click", doAdhocInsert);
+  container.querySelector("#adhoc-val").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      doAdhocInsert();
+    }
+  });
+
+  // Tabs
+  container.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      STATE.inspectorTab = btn.dataset.tab;
+      renderRightPane();
+    });
+  });
+
+  // Session note inline edit
+  container.querySelectorAll("[data-session-note]").forEach((input) => {
+    input.addEventListener("keydown", async (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      await api(`/api/sessions/${encodeURIComponent(input.dataset.sessionNote)}`, {
+        method: "PATCH",
+        body: { note: input.value },
+      });
+      showToast("已更新時段備註", "success", 1800);
+      input.blur();
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Modals: Create Task / Stage Manager / Custom Field Manager
+// ---------------------------------------------------------------------------
+
+function openModal(title, bodyHtml) {
+  document.getElementById("modal-title").textContent = title;
+  document.getElementById("modal-body").innerHTML = bodyHtml;
+  document.getElementById("modal-backdrop").classList.remove("hidden");
+}
+
+function closeModal() {
+  document.getElementById("modal-backdrop").classList.add("hidden");
+}
+
+function openCreateTaskModal(defaultStageId = null) {
+  const backlog = getStageByKind("backlog") || STATE.stages[0];
+  const initialStage = defaultStageId || (backlog ? backlog.id : "");
+
+  const stageOpts = STATE.stages.map(
+    (s) => `<option value="${escapeHtml(s.id)}" ${s.id === initialStage ? "selected" : ""}>${escapeHtml(s.icon || "")} ${escapeHtml(s.name)}</option>`
+  ).join("");
+
+  const customFieldsInputs = STATE.fields.map((f) => {
+    const keyAttr = escapeHtml(f.field_key);
+    if (f.field_type === "checkbox") {
+      return `
+        <label style="display:flex;align-items:center;gap:8px;">
+          <input type="checkbox" data-new-cf="${keyAttr}" data-type="checkbox" ${f.default_value ? "checked" : ""} />
+          <span>${escapeHtml(f.label)}</span>
+        </label>
+      `;
+    }
+    if (f.field_type === "select") {
+      const opts = [`<option value="">（未選擇）</option>`].concat(
+        (f.options || []).map((o) => `<option value="${escapeHtml(o)}">${escapeHtml(o)}</option>`)
+      ).join("");
+      return `<div class="form-group"><label>${escapeHtml(f.label)}</label><select data-new-cf="${keyAttr}" data-type="select">${opts}</select></div>`;
+    }
+    if (f.field_type === "multiselect") {
+      return `<div class="form-group"><label>${escapeHtml(f.label)}（逗號分隔）</label><input type="text" data-new-cf="${keyAttr}" data-type="multiselect" placeholder="${escapeHtml((f.options || []).join(", "))}" /></div>`;
+    }
+    const itype = f.field_type === "number" ? "number" : f.field_type === "date" ? "date" : f.field_type === "datetime" ? "datetime-local" : f.field_type === "url" ? "url" : "text";
+    return `<div class="form-group"><label>${escapeHtml(f.label)}</label><input type="${itype}" ${itype === "number" ? 'step="any"' : ""} data-new-cf="${keyAttr}" data-type="${f.field_type}" /></div>`;
+  }).join("");
+
+  openModal("＋ 建立新任務卡片", `
+    <form id="create-task-form" style="display:flex;flex-direction:column;gap:12px;">
+      <div class="form-group">
+        <label>任務標題 *</label>
+        <input id="nt-title" type="text" required placeholder="例如：撰寫 API 規格文件" autofocus />
+      </div>
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label>初始階段</label>
+          <select id="nt-stage">${stageOpts}</select>
+        </div>
+        <div class="form-group">
+          <label>優先級</label>
+          <select id="nt-priority">
+            <option value="urgent">🔴 緊急</option>
+            <option value="high">🟠 高</option>
+            <option value="medium" selected>🔵 中</option>
+            <option value="low">⚪ 低</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label>預定開始時間</label>
+          <input id="nt-start" type="datetime-local" />
+        </div>
+        <div class="form-group">
+          <label>預定結束時間</label>
+          <input id="nt-end" type="datetime-local" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label>任務描述</label>
+        <textarea id="nt-desc" placeholder="補充說明..."></textarea>
+      </div>
+      ${customFieldsInputs ? `<div class="inspector-block"><div class="block-title">動態欄位</div>${customFieldsInputs}</div>` : ""}
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" id="nt-cancel">取消</button>
+        <button type="submit" class="btn btn-primary">建立任務</button>
+      </div>
+    </form>
+  `);
+
+  document.getElementById("nt-cancel").addEventListener("click", closeModal);
+  document.getElementById("nt-title").focus();
+
+  document.getElementById("create-task-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const title = document.getElementById("nt-title").value.trim();
+    if (!title) return;
+
+    const custom_fields = {};
+    document.querySelectorAll("[data-new-cf]").forEach((el) => {
+      const k = el.dataset.newCf;
+      const t = el.dataset.type;
+      if (t === "checkbox") {
+        custom_fields[k] = el.checked;
+      } else if (t === "number") {
+        if (el.value !== "") custom_fields[k] = Number(el.value);
+      } else if (t === "datetime") {
+        if (el.value) custom_fields[k] = fromDatetimeLocalValue(el.value);
+      } else if (t === "multiselect") {
+        if (el.value.trim()) {
+          custom_fields[k] = el.value.split(",").map((s) => s.trim()).filter(Boolean);
+        }
+      } else if (el.value.trim()) {
+        custom_fields[k] = el.value.trim();
+      }
+    });
+
+    try {
+      const res = await api("/api/tasks", {
+        method: "POST",
+        body: {
+          title,
+          stage_id: document.getElementById("nt-stage").value,
+          priority: document.getElementById("nt-priority").value,
+          description: document.getElementById("nt-desc").value,
+          planned_start_at: fromDatetimeLocalValue(document.getElementById("nt-start").value),
+          planned_end_at: fromDatetimeLocalValue(document.getElementById("nt-end").value),
+          custom_fields,
+        },
+      });
+      closeModal();
+      STATE.selectedTaskId = res.task.id;
+      showToast(`已建立任務「${res.task.title}」`, "success");
+      await loadBootstrap(true);
+    } catch (err) {
+      showToast(`建立失敗：${err.message}`, "error");
+    }
+  });
+}
+
+function openStageModal(stage = null) {
+  const isEdit = Boolean(stage);
+  let selectedColor = stage ? stage.color : "#8b5cf6";
+
+  const swatches = COLOR_PRESETS.map(
+    (c) => `<button type="button" class="color-swatch ${c === selectedColor ? "selected" : ""}" style="background:${c}" data-color="${c}"></button>`
+  ).join("");
+
+  openModal(isEdit ? `編輯階段：${stage.name}` : "＋ 新增自定義階段", `
+    <form id="stage-form" style="display:flex;flex-direction:column;gap:12px;">
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label>階段名稱 *</label>
+          <input id="st-name" type="text" required value="${escapeHtml(stage ? stage.name : "")}" placeholder="例如：審核中、測試中" />
+        </div>
+        <div class="form-group">
+          <label>圖示 (Emoji)</label>
+          <input id="st-icon" type="text" value="${escapeHtml(stage ? stage.icon : "📌")}" maxlength="4" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label>階段色標</label>
+        <div class="color-palette">${swatches}</div>
+      </div>
+      ${isEdit && stage.is_system ? `<div class="hint-text">此為系統內建核心階段（可改名改色，無法刪除）。</div>` : ""}
+      <div class="modal-footer" style="justify-content:space-between;">
+        <div>
+          ${isEdit && !stage.is_system ? `<button type="button" id="st-delete" class="btn btn-danger">🗑 刪除此階段</button>` : ""}
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn btn-ghost" id="st-cancel">取消</button>
+          <button type="submit" class="btn btn-primary">${isEdit ? "儲存變更" : "新增階段"}</button>
+        </div>
+      </div>
+    </form>
+  `);
+
+  document.querySelectorAll(".color-swatch").forEach((sw) => {
+    sw.addEventListener("click", () => {
+      selectedColor = sw.dataset.color;
+      document.querySelectorAll(".color-swatch").forEach((x) => x.classList.remove("selected"));
+      sw.classList.add("selected");
+    });
+  });
+
+  document.getElementById("st-cancel").addEventListener("click", closeModal);
+
+  const delBtn = document.getElementById("st-delete");
+  if (delBtn) {
+    delBtn.addEventListener("click", async () => {
+      if (!confirm(`確定刪除階段「${stage.name}」？此階段內的任務將自動移回「待辦」。`)) return;
+      await api(`/api/stages/${encodeURIComponent(stage.id)}`, { method: "DELETE" });
+      closeModal();
+      showToast(`已刪除階段「${stage.name}」`, "info");
+      await loadBootstrap(true);
+    });
+  }
+
+  document.getElementById("stage-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = {
+      name: document.getElementById("st-name").value.trim(),
+      icon: document.getElementById("st-icon").value.trim() || "📌",
+      color: selectedColor,
+    };
+    try {
+      if (isEdit) {
+        await api(`/api/stages/${encodeURIComponent(stage.id)}`, { method: "PATCH", body: payload });
+        showToast(`已更新階段「${payload.name}」`, "success");
+      } else {
+        await api("/api/stages", { method: "POST", body: payload });
+        showToast(`已新增自定義階段「${payload.name}」`, "success");
+      }
+      closeModal();
+      await loadBootstrap(true);
+    } catch (err) {
+      showToast(`操作失敗：${err.message}`, "error");
+    }
+  });
+}
+
+function openFieldModal(field = null) {
+  const isEdit = Boolean(field);
+  const typeOpts = Object.entries(FIELD_TYPE_LABELS).map(
+    ([k, v]) => `<option value="${k}" ${field && field.field_type === k ? "selected" : ""}>${v} (${k})</option>`
+  ).join("");
+
+  openModal(isEdit ? `編輯動態欄位：${field.label}` : "＋ 新增動態資料庫欄位", `
+    <form id="field-form" style="display:flex;flex-direction:column;gap:12px;">
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label>欄位顯示名稱 *</label>
+          <input id="cf-label" type="text" required value="${escapeHtml(field ? field.label : "")}" placeholder="例如：客戶名稱、工單編號" />
+        </div>
+        <div class="form-group">
+          <label>資料型別</label>
+          <select id="cf-type">${typeOpts}</select>
+        </div>
+      </div>
+      ${!isEdit ? `
+      <div class="form-group">
+        <label>資料庫鍵名 field_key（可留空自動產生）</label>
+        <input id="cf-key" type="text" placeholder="例如：client_name" />
+      </div>` : `<div class="hint-text mono">field_key: ${escapeHtml(field.field_key)}</div>`}
+      <div class="form-group" id="cf-options-wrap">
+        <label>選項列表（單選/多選用，以逗號分隔）</label>
+        <input id="cf-options" type="text" value="${escapeHtml(field && field.options ? field.options.join(", ") : "")}" placeholder="例如：前端, 後端, 測試" />
+      </div>
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+        <input id="cf-show-card" type="checkbox" ${!field || field.show_on_card ? "checked" : ""} />
+        <span>在任務卡片上顯示此欄位標籤</span>
+      </label>
+      <div class="modal-footer" style="justify-content:space-between;">
+        <div>
+          ${isEdit ? `<button type="button" id="cf-delete" class="btn btn-danger">🗑 刪除欄位</button>` : ""}
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn btn-ghost" id="cf-cancel">取消</button>
+          <button type="submit" class="btn btn-primary">${isEdit ? "儲存欄位" : "立即新增至資料庫"}</button>
+        </div>
+      </div>
+    </form>
+  `);
+
+  const typeSel = document.getElementById("cf-type");
+  const optWrap = document.getElementById("cf-options-wrap");
+  const syncOptVis = () => {
+    const show = typeSel.value === "select" || typeSel.value === "multiselect";
+    optWrap.classList.toggle("hidden", !show);
+  };
+  typeSel.addEventListener("change", syncOptVis);
+  syncOptVis();
+
+  document.getElementById("cf-cancel").addEventListener("click", closeModal);
+
+  const delBtn = document.getElementById("cf-delete");
+  if (delBtn) {
+    delBtn.addEventListener("click", async () => {
+      if (!confirm(`確定刪除動態欄位「${field.label}」？（既有任務 JSON 歷史資料仍會保留）`)) return;
+      await api(`/api/fields/${encodeURIComponent(field.id)}`, { method: "DELETE" });
+      closeModal();
+      showToast(`已移除欄位「${field.label}」`, "info");
+      await loadBootstrap(true);
+    });
+  }
+
+  document.getElementById("field-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const optionsRaw = document.getElementById("cf-options").value;
+    const options = optionsRaw.split(",").map((s) => s.trim()).filter(Boolean);
+    const payload = {
+      label: document.getElementById("cf-label").value.trim(),
+      field_type: typeSel.value,
+      options,
+      show_on_card: document.getElementById("cf-show-card").checked,
+    };
+    if (!isEdit) {
+      const k = document.getElementById("cf-key").value.trim();
+      if (k) payload.field_key = k;
+    }
+
+    try {
+      if (isEdit) {
+        await api(`/api/fields/${encodeURIComponent(field.id)}`, { method: "PATCH", body: payload });
+        showToast(`已更新欄位「${payload.label}」`, "success");
+      } else {
+        await api("/api/fields", { method: "POST", body: payload });
+        showToast(`✨ 已新增動態欄位「${payload.label}」，所有卡片立即可用！`, "success");
+      }
+      closeModal();
+      await loadBootstrap(true);
+    } catch (err) {
+      showToast(`操作失敗：${err.message}`, "error");
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Live 1-Second Clock Tick
+// ---------------------------------------------------------------------------
+
+function tickLiveClocks() {
+  const activeTask = getActiveTask();
+  if (!activeTask || !activeTask.active_session || activeTask.active_session.ended_at) {
+    return;
+  }
+
+  const sessSecs = getLiveSessionSeconds(activeTask.active_session);
+  const totalSecs = getLiveTaskTotalSeconds(activeTask);
+
+  const sClock = document.getElementById("active-session-clock");
+  if (sClock) sClock.textContent = formatDuration(sessSecs);
+
+  const tClock = document.getElementById("active-total-clock");
+  if (tClock) tClock.textContent = formatDuration(totalSecs);
+
+  const miniTimer = document.getElementById("mini-active-timer");
+  if (miniTimer) miniTimer.textContent = formatDuration(sessSecs);
+
+  if (STATE.selectedTaskId === activeTask.id) {
+    const inspClock = document.getElementById("insp-total-clock");
+    if (inspClock) inspClock.textContent = formatDuration(totalSecs);
+  }
+
+  if (STATE.summary && STATE.summary.today_sessions) {
+    const todaySecs = STATE.summary.today_sessions.reduce((acc, s) => {
+      if (!s.ended_at) return acc + getLiveSessionSeconds(s);
+      return acc + (s.duration_seconds || 0);
+    }, 0);
+    const statEl = document.getElementById("stat-today-time");
+    if (statEl) statEl.textContent = formatDuration(todaySecs);
+    const ovEl = document.getElementById("overview-today-clock");
+    if (ovEl) ovEl.textContent = formatDuration(todaySecs);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Resizable 3-Pane Splitters
+// ---------------------------------------------------------------------------
+
+function setupSplitters() {
+  document.querySelectorAll(".splitter").forEach((splitter) => {
+    const side = splitter.dataset.splitter;
+    splitter.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      splitter.classList.add("dragging");
+      const startX = e.clientX;
+      const root = document.documentElement;
+      const pane = document.getElementById(side === "left" ? "left-pane" : "right-pane");
+      const startWidth = pane.getBoundingClientRect().width;
+
+      const onMove = (ev) => {
+        const dx = ev.clientX - startX;
+        const nextW = side === "left"
+          ? Math.min(420, Math.max(210, startWidth + dx))
+          : Math.min(580, Math.max(290, startWidth - dx));
+        root.style.setProperty(side === "left" ? "--left-width" : "--right-width", `${nextW}px`);
+      };
+
+      const onUp = () => {
+        splitter.classList.remove("dragging");
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+      };
+
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Theme & Desktop Lifecycle Heartbeat
+// ---------------------------------------------------------------------------
+
+function applyTheme(theme, persist = true) {
+  STATE.theme = theme === "light" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", STATE.theme);
+  const btn = document.getElementById("btn-theme");
+  if (btn) btn.textContent = STATE.theme === "dark" ? "☀️" : "🌙";
+  if (persist) {
+    api("/api/settings", { method: "POST", body: { key: "theme", value: STATE.theme } }).catch(() => {});
+  }
+}
+
+function setupHeartbeat() {
+  const beat = () => fetch("/api/heartbeat", { method: "POST" }).catch(() => {});
+  beat();
+  setInterval(beat, 3000);
+
+  window.addEventListener("beforeunload", () => {
+    try {
+      navigator.sendBeacon("/api/shutdown", "{}");
+    } catch (_) {
+      // ignore
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Global UI Wiring & Init
+// ---------------------------------------------------------------------------
+
+function wireGlobalEvents() {
+  document.getElementById("btn-new-task").addEventListener("click", () => openCreateTaskModal());
+  document.getElementById("btn-add-stage").addEventListener("click", () => openStageModal(null));
+  document.getElementById("btn-board-add-stage").addEventListener("click", () => openStageModal(null));
+  document.getElementById("btn-add-field").addEventListener("click", () => openFieldModal(null));
+  document.getElementById("btn-theme").addEventListener("click", () => {
+    applyTheme(STATE.theme === "dark" ? "light" : "dark", true);
+  });
+
+  document.getElementById("btn-today-overview").addEventListener("click", () => {
+    STATE.selectedTaskId = null;
+    STATE.selectedTaskDetail = null;
+    renderBoardSelection();
+    renderRightPane();
+  });
+
+  // Search
+  const searchEl = document.getElementById("global-search");
+  searchEl.addEventListener("input", () => {
+    STATE.filters.search = searchEl.value;
+    renderLeftPane();
+    renderBoardLanes();
+  });
+
+  // Priority filters
+  document.querySelectorAll("#priority-filter-bar .filter-chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const p = btn.dataset.priority;
+      STATE.filters.priority = STATE.filters.priority === p ? null : p;
+      renderLeftPane();
+      renderBoardLanes();
+    });
+  });
+
+  document.getElementById("btn-clear-filters").addEventListener("click", () => {
+    STATE.filters = { search: "", priority: null, stageFocus: null };
+    searchEl.value = "";
+    renderLeftPane();
+    renderBoardLanes();
+  });
+
+  // Export menu
+  const expBtn = document.getElementById("btn-export-menu");
+  const expMenu = document.getElementById("export-menu");
+  expBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    expMenu.classList.toggle("hidden");
+  });
+  document.addEventListener("click", () => expMenu.classList.add("hidden"));
+
+  document.getElementById("btn-show-db-info").addEventListener("click", () => {
+    const dbPath = STATE.summary?.db_path || "data/work_tracker.db";
+    openModal("🗄 SQLite 資料庫資訊", `
+      <div class="form-group">
+        <label>目前資料庫檔案位置（可攜式 SQLite）</label>
+        <input type="text" readonly value="${escapeHtml(dbPath)}" onclick="this.select()" />
+      </div>
+      <div class="hint-text">
+        本應用程式採用 SQLite WAL + JSON1 混合架構：<br/>
+        • 核心欄位（階段、起訖時間、工時段）以關聯表嚴格保護完整性<br/>
+        • 動態欄位存於 <code>tasks.custom_fields</code> 並由 <code>custom_field_definitions</code> 自動註冊，新增欄位零鎖表、無痛 Insert！
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" onclick="document.getElementById('modal-backdrop').classList.add('hidden')">了解</button>
+      </div>
+    `);
+  });
+
+  // Modal close
+  document.getElementById("modal-close").addEventListener("click", closeModal);
+  document.getElementById("modal-backdrop").addEventListener("click", (e) => {
+    if (e.target.id === "modal-backdrop") closeModal();
+  });
+
+  // Keyboard shortcuts
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      closeModal();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      searchEl.focus();
+      searchEl.select();
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
+      e.preventDefault();
+      openCreateTaskModal();
+    }
+  });
+}
+
+async function boot() {
+  wireGlobalEvents();
+  setupActiveZoneDrop();
+  setupSplitters();
+  setupHeartbeat();
+
+  try {
+    await loadBootstrap(false);
+  } catch (err) {
+    showToast(`無法連線至本機服務：${err.message}`, "error", 6000);
+  }
+
+  setInterval(tickLiveClocks, 1000);
+}
+
+document.addEventListener("DOMContentLoaded", boot);

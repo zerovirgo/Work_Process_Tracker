@@ -1,0 +1,82 @@
+# Work Process Tracker (工作進度追蹤器)
+
+免安裝、跨 Windows 11 / Windows 10 可攜式工作進度與工時追蹤桌面應用程式。
+
+## 核心特色
+
+1. **左、中、右三欄式工作區（可自由拖曳調整寬度）**
+   - **左視窗**：統計概覽、自定義階段管理（支援直接拖放卡片切換階段）、動態資料庫欄位管理與快速篩選。
+   - **中視窗**：頂部專屬「**現在進行中**」單一焦點位（Single-WIP Focus Slot）＋ 下方多階段可橫向捲動看板卡片區。
+   - **右視窗**：任務詳細編輯器、預定/實際起訖時間、動態自定義欄位表單、完整工作時段紀錄（Work Sessions）與今日工時總覽。
+2. **拖曳即自動計時 & 自動頂替排隊（Auto-Timer & Auto-Bump）**
+   - 將任何任務卡片拖進「現在進行中」焦點區，立即自動標記開始時間並啟動即時碼表。
+   - 將另一個任務拖進「現在進行中」時，系統會在單一資料庫交易中自動結算前一個任務的本次耗時、累加總花費時間，並將其自動移至「**排隊中**」頂端，同時為新任務開始計時。
+3. **可自定義階段（Custom Stages）**
+   - 內建常用預設狀態：`現在進行中`、`排隊中`、`待辦`、`等待中`、`已完成`。
+   - 可自由新增、重新命名、改色、調整順序或刪除自定義階段。
+4. **無痛動態擴充欄位資料庫（Hybrid Relational + JSON1 + Field Registry）**
+   - 採用 SQLite（WAL 模式 + 原生 JSON1）混合式架構。
+   - 隨時新增任意型別欄位（文字、數字、日期、日期時間、單選、多選、核取方塊、網址），不需鎖表遷移即可即時存取、篩選與匯出。
+   - 透過 API 寫入未預先定義的新欄位時，系統亦會自動無痛寫入並自動註冊欄位定義（Auto-Register on Insert）。
+5. **Windows 免安裝可攜式執行檔**
+   - 直接雙擊 `dist/WorkProcessTracker.exe` 即可使用（支援 Win11 / Win10）。
+   - 資料庫自動建立於執行檔同目錄的 `data/work_tracker.db`，方便備份與攜帶。
+
+## 資料庫設計（SQLite Hybrid Schema）
+
+```
+stages                    工作階段定義（含 active / queue / backlog / waiting / done / custom）
+tasks                     任務主表（核心欄位 + actual/planned 起訖時間 + total_active_seconds + custom_fields JSON）
+custom_field_definitions  動態欄位註冊表（key、顯示名稱、型別、選項、預設值、是否顯示於卡片）
+time_sessions             每一次進行中工作時段紀錄（started_at、ended_at、duration_seconds、end_reason、bumped_by_task_id）
+stage_transitions         卡片狀態流轉完整稽核紀錄
+app_settings              應用程式設定
+```
+
+### 為什麼這樣設計能「自由加欄位 + 無痛 Insert」？
+- 固定核心欄位（如標題、階段、起訖時間、累積秒數）放在強型別關聯欄位，確保排序、交易與完整性高效可靠。
+- 所有動態擴充欄位統一存於 `tasks.custom_fields`（JSON 物件），並以 `custom_field_definitions` 管理顯示名稱、型別與 UI 元件。
+- 新增欄位只需寫入一筆欄位定義（或直接於新增任務時帶入新欄位自動註冊），完全不需要 `ALTER TABLE` 或遷移舊資料；同時仍可使用 SQLite 原生 `json_extract(custom_fields, '$."key"')` 進行高效 SQL 查詢與篩選。
+
+## 本機執行與自行打包（Windows 11 / Windows 10）
+
+若公司環境無法執行預先打包的 `.exe`，可直接從原始碼啟動或於本機重新編譯。
+
+### 方式 A：直接從原始碼執行（無需安裝任何第三方套件）
+
+本程式核心**100% 使用 Python 內建標準函式庫**（`sqlite3`、`http.server`、`json`、`threading`），只要電腦有 Python 3.10+ 即可零相依啟動：
+
+```powershell
+# 1. 下載原始碼
+git clone https://github.com/zerovirgo/Work_Process_Tracker.git
+cd Work_Process_Tracker
+
+# 2. 直接啟動桌面視窗（無需 pip install）
+python main.py
+```
+
+> 若想改用指定埠號或純背景模式執行：`python main.py --port 8765 --headless`
+
+### 方式 B：於本機自行編譯為單一 `.exe`
+
+```powershell
+# 1. 建立並啟用虛擬環境（建議）
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+
+# 2. 安裝打包工具（PyInstaller + Pillow）
+pip install -r requirements-build.txt
+
+# 3. 執行打包腳本
+python build_exe.py
+```
+
+打包完成後，會在 `dist/` 目錄產生：
+- `dist\WorkProcessTracker.exe`（單一免安裝執行檔）
+- `dist\WorkProcessTracker_Portable_Win.zip`（含使用說明的可攜式壓縮包）
+
+### 執行自動化測試
+
+```powershell
+python -m unittest discover -s tests -v
+```
