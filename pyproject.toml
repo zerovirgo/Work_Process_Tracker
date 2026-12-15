@@ -1,0 +1,11 @@
+[project]
+name = "work-process-tracker"
+version = "1.0.0"
+description = "Portable Windows work progress tracker with 3-pane drag-and-drop UI, automatic active timer & queue bump, and dynamic-field SQLite database."
+readme = "README.md"
+requires-python = ">=3.10"
+# Runtime uses 100% Python standard library (zero third-party dependencies -> works offline)
+dependencies = []
+
+[project.scripts]
+work-process-tracker = "main:main"

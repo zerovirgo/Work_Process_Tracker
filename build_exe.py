@@ -1,14 +1,23 @@
-"""Build script for portable zero-install Windows executable (Win11 / Win10)."""
+# /// script
+# requires-python = ">=3.10"
+# dependencies = [
+#     "pyinstaller>=6.0.0",
+# ]
+# ///
+"""Build script for portable zero-install Windows executable (Win11 / Win10).
+
+Pure source-code build via uv (single command, no manual venv/pip needed):
+    uv run build_exe.py
+"""
 
 from __future__ import annotations
 
-import shutil
+import struct
 import subprocess
 import sys
 import zipfile
+import zlib
 from pathlib import Path
-
-from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent
 ASSETS_DIR = ROOT / "assets"
@@ -16,32 +25,86 @@ DIST_DIR = ROOT / "dist"
 ICON_PATH = ASSETS_DIR / "app_icon.ico"
 
 
-def generate_app_icon(path: Path) -> None:
-    """Generate a crisp multi-resolution Windows .ico file."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    size = 256
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
+def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
+    crc = zlib.crc32(chunk_type + data) & 0xFFFFFFFF
+    return struct.pack(">I", len(data)) + chunk_type + data + struct.pack(">I", crc)
 
-    # Rounded gradient-like indigo/blue badge
-    draw.rounded_rectangle([14, 14, size - 14, size - 14], radius=56, fill=(37, 99, 235, 255))
-    draw.rounded_rectangle([24, 24, size - 24, size - 24], radius=48, fill=(59, 130, 246, 255))
 
-    # Stylized 3-pane columns + lightning accent
-    # Left bar
-    draw.rounded_rectangle([46, 62, 86, 194], radius=12, fill=(255, 255, 255, 225))
-    # Center active top spotlight card
-    draw.rounded_rectangle([98, 62, 166, 118], radius=12, fill=(250, 204, 21, 255))
-    # Center lower card
-    draw.rounded_rectangle([98, 130, 166, 194], radius=12, fill=(255, 255, 255, 235))
-    # Right inspector bar
-    draw.rounded_rectangle([178, 62, 210, 194], radius=12, fill=(255, 255, 255, 200))
-
-    img.save(
-        path,
-        format="ICO",
-        sizes=[(256, 256), (128, 128), (64, 64), (48, 48), (32, 32), (16, 16)],
+def _encode_png(width: int, height: int, rgba: bytearray) -> bytes:
+    """Encode an RGBA pixel buffer to PNG using only Python standard library."""
+    raw = bytearray()
+    stride = width * 4
+    for y in range(height):
+        raw.append(0)  # Filter type 0 (None)
+        raw.extend(rgba[y * stride : (y + 1) * stride])
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", ihdr)
+        + _png_chunk(b"IDAT", zlib.compress(bytes(raw), level=9))
+        + _png_chunk(b"IEND", b"")
     )
+
+
+def _draw_icon_png(size: int) -> bytes:
+    """Render a crisp 3-pane app icon at `size x size` purely in stdlib Python."""
+    buf = bytearray(size * size * 4)
+
+    def fill_round_rect(x0: float, y0: float, x1: float, y1: float, r: float, color: tuple[int, int, int, int]) -> None:
+        ix0, iy0 = max(0, int(x0)), max(0, int(y0))
+        ix1, iy1 = min(size, int(x1) + 1), min(size, int(y1) + 1)
+        cr, cg, cb, ca = color
+        for y in range(iy0, iy1):
+            py = y + 0.5
+            for x in range(ix0, ix1):
+                px = x + 0.5
+                # Distance to rounded rectangle interior
+                dx = max(x0 + r - px, 0.0, px - (x1 - r))
+                dy = max(y0 + r - py, 0.0, py - (y1 - r))
+                if dx * dx + dy * dy <= r * r:
+                    idx = (y * size + x) * 4
+                    # Simple alpha blend
+                    a = ca / 255.0
+                    inv = 1.0 - a
+                    buf[idx] = int(cr * a + buf[idx] * inv)
+                    buf[idx + 1] = int(cg * a + buf[idx + 1] * inv)
+                    buf[idx + 2] = int(cb * a + buf[idx + 2] * inv)
+                    buf[idx + 3] = min(255, int(ca + buf[idx + 3] * inv))
+
+    s = size / 256.0
+    # Indigo-blue rounded badge
+    fill_round_rect(14 * s, 14 * s, 242 * s, 242 * s, 52 * s, (37, 99, 235, 255))
+    fill_round_rect(24 * s, 24 * s, 232 * s, 232 * s, 44 * s, (59, 130, 246, 255))
+    # Left sidebar pane
+    fill_round_rect(46 * s, 62 * s, 86 * s, 194 * s, 11 * s, (255, 255, 255, 230))
+    # Center active spotlight card (amber/gold)
+    fill_round_rect(98 * s, 62 * s, 166 * s, 118 * s, 11 * s, (250, 204, 21, 255))
+    # Center kanban cards area
+    fill_round_rect(98 * s, 130 * s, 166 * s, 194 * s, 11 * s, (255, 255, 255, 240))
+    # Right inspector pane
+    fill_round_rect(178 * s, 62 * s, 210 * s, 194 * s, 11 * s, (255, 255, 255, 205))
+
+    return _encode_png(size, size, buf)
+
+
+def generate_app_icon(path: Path) -> None:
+    """Generate a multi-resolution PNG-in-ICO file (Win10/Win11 native) using stdlib only."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    sizes = [256, 64, 48, 32, 16]
+    images = [(sz, _draw_icon_png(sz)) for sz in sizes]
+
+    header = struct.pack("<HHH", 0, 1, len(images))
+    offset = 6 + 16 * len(images)
+    entries = bytearray()
+    payload = bytearray()
+
+    for sz, png_bytes in images:
+        dim = 0 if sz >= 256 else sz
+        entries.extend(struct.pack("<BBBBHHII", dim, dim, 0, 0, 1, 32, len(png_bytes), offset))
+        payload.extend(png_bytes)
+        offset += len(png_bytes)
+
+    path.write_bytes(header + bytes(entries) + bytes(payload))
 
 
 def build_executable() -> Path:
@@ -70,7 +133,6 @@ def build_executable() -> Path:
     if not exe_path.is_file():
         raise FileNotFoundError(f"Expected built executable at {exe_path}")
 
-    # Create portable ZIP bundle for easy distribution
     readme_txt = (
         "Work Process Tracker (工作進度追蹤器) — Windows 免安裝可攜版\n"
         "=============================================================\n\n"

@@ -1,3 +1,2 @@
-# Only needed when building the standalone Windows .exe (running `python main.py` uses Python stdlib only!)
+# Only needed when building the standalone Windows .exe (running `main.py` uses Python stdlib only)
 pyinstaller>=6.0.0
-pillow>=10.0.0

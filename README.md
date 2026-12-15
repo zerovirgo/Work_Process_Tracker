@@ -38,45 +38,70 @@ app_settings              應用程式設定
 - 所有動態擴充欄位統一存於 `tasks.custom_fields`（JSON 物件），並以 `custom_field_definitions` 管理顯示名稱、型別與 UI 元件。
 - 新增欄位只需寫入一筆欄位定義（或直接於新增任務時帶入新欄位自動註冊），完全不需要 `ALTER TABLE` 或遷移舊資料；同時仍可使用 SQLite 原生 `json_extract(custom_fields, '$."key"')` 進行高效 SQL 查詢與篩選。
 
-## 本機執行與自行打包（Windows 11 / Windows 10）
+## 本機執行與自行編譯（純 Source Code + `uv` 方案）
 
-若公司環境無法執行預先打包的 `.exe`，可直接從原始碼啟動或於本機重新編譯。
+本專案倉庫為 **100% 純文字原始碼**（不含任何 `.exe` 或 `.ico` 二進位檔；應用程式圖示亦由 `build_exe.py` 於編譯時以程式碼自動繪製）。
 
-### 方式 A：直接從原始碼執行（無需安裝任何第三方套件）
+使用 [`uv`](https://docs.astral.sh/uv/) 可自動管理 Python 3.12 與獨立建置環境，**免手動建 venv、免手動 pip install**，在 Windows 11 / Windows 10 上一行指令即可執行或編譯出單一 `.exe`！
 
-本程式核心**100% 使用 Python 內建標準函式庫**（`sqlite3`、`http.server`、`json`、`threading`），只要電腦有 Python 3.10+ 即可零相依啟動：
+### 0. 取得原始碼並確認安裝 `uv`
 
 ```powershell
-# 1. 下載原始碼
+# 取得原始碼
 git clone https://github.com/zerovirgo/Work_Process_Tracker.git
 cd Work_Process_Tracker
 
-# 2. 直接啟動桌面視窗（無需 pip install）
-python main.py
+# 若尚未安裝 uv（擇一安裝）
+winget install --id=astral-sh.uv -e
+# 或 PowerShell 安裝：
+# powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
 ```
 
-> 若想改用指定埠號或純背景模式執行：`python main.py --port 8765 --headless`
+### 方式 A：使用 `uv` 直接從原始碼啟動（零第三方套件）
 
-### 方式 B：於本機自行編譯為單一 `.exe`
+本程式執行期 100% 使用 Python 標準函式庫（`sqlite3`、`http.server`、`json`、`threading`）：
 
 ```powershell
-# 1. 建立並啟用虛擬環境（建議）
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-
-# 2. 安裝打包工具（PyInstaller + Pillow）
-pip install -r requirements-build.txt
-
-# 3. 執行打包腳本
-python build_exe.py
+# 直接啟動桌面應用程式視窗（若本機沒有 Python，uv 會自動下載 Python 3.12）
+uv run main.py
 ```
 
-打包完成後，會在 `dist/` 目錄產生：
-- `dist\WorkProcessTracker.exe`（單一免安裝執行檔）
+> 若要指定埠號並自行以瀏覽器開啟：`uv run main.py --port 8765 --headless`（開啟 `http://127.0.0.1:8765/`）
+
+### 方式 B：使用 `uv` 一鍵編譯為單一 Windows `.exe`（推薦）
+
+`build_exe.py` 已內建 PEP 723 腳本相依宣告（僅需 `pyinstaller`，連應用程式 `.ico` 圖示皆以純 Python 標準庫繪製），直接執行即可在隔離環境自動完成 `.exe` 打包：
+
+```powershell
+# 一行指令直接編譯
+uv run build_exe.py
+```
+
+或執行一鍵測試＋編譯腳本：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build_with_uv.ps1
+```
+
+編譯完成後會產出：
+- `dist\WorkProcessTracker.exe`（單一免安裝執行檔，雙擊啟動）
 - `dist\WorkProcessTracker_Portable_Win.zip`（含使用說明的可攜式壓縮包）
+
+### 方式 C：傳統 Python + `venv`（無 `uv` 時備援）
+
+```powershell
+# 直接執行（零套件）
+python main.py
+
+# 或自行編譯 .exe
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements-build.txt
+python build_exe.py
+```
 
 ### 執行自動化測試
 
 ```powershell
-python -m unittest discover -s tests -v
+uv run python -m unittest discover -s tests -v
 ```

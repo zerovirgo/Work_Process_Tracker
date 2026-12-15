@@ -6,9 +6,10 @@ __pycache__/
 .venv/
 venv/
 
-# Build / PyInstaller
+# Build / PyInstaller / Generated binary icon
 build/
 dist/
+assets/*.ico
 *.spec
 *.zip
 
