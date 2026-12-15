@@ -1,0 +1,4370 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Work Process Tracker · 工作進度追蹤器</title>
+  <style>
+:root {
+  --bg-app: #0d1117;
+  --bg-surface: #151b23;
+  --bg-elevated: #1c2430;
+  --bg-card: #1f2836;
+  --bg-card-hover: #263244;
+  --bg-input: #11161e;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text-primary: #f0f4f8;
+  --text-secondary: #9fb0c4;
+  --text-muted: #6e7f96;
+  --accent: #3b82f6;
+  --accent-soft: rgba(59, 130, 246, 0.15);
+  --accent-glow: rgba(59, 130, 246, 0.35);
+  --success: #10b981;
+  --warning: #f59e0b;
+  --danger: #ef4444;
+  --pink: #ec4899;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --shadow-card: 0 4px 14px rgba(0, 0, 0, 0.28);
+  --shadow-lg: 0 18px 42px rgba(0, 0, 0, 0.5);
+  --left-width: 268px;
+  --right-width: 390px;
+}
+
+[data-theme="light"] {
+  --bg-app: #f3f5f9;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f8fafc;
+  --bg-card: #ffffff;
+  --bg-card-hover: #f1f5f9;
+  --bg-input: #f8fafc;
+  --border-subtle: rgba(15, 23, 42, 0.09);
+  --border-strong: rgba(15, 23, 42, 0.18);
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --accent: #2563eb;
+  --accent-soft: rgba(37, 99, 235, 0.11);
+  --accent-glow: rgba(37, 99, 235, 0.28);
+  --shadow-card: 0 2px 8px rgba(15, 23, 42, 0.07);
+  --shadow-lg: 0 16px 36px rgba(15, 23, 42, 0.18);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  font-family: "Segoe UI", "Microsoft JhengHei UI", "PingFang TC", system-ui, -apple-system, sans-serif;
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font-size: 13.5px;
+  line-height: 1.45;
+  overflow: hidden;
+  user-select: none;
+}
+
+input, textarea, select {
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--text-primary);
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 7px 10px;
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+  user-select: text;
+}
+
+input:focus, textarea:focus, select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+textarea {
+  resize: vertical;
+  min-height: 74px;
+}
+
+.mono {
+  font-family: "Cascadia Mono", "Consolas", "SFMono-Regular", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.hidden {
+  display: none !important;
+}
+
+/* Shell Layout */
+#app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  width: 100vw;
+}
+
+/* Topbar */
+.topbar {
+  height: 54px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  gap: 12px;
+  flex-shrink: 0;
+  z-index: 20;
+}
+
+.topbar-left, .topbar-right, .topbar-center {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.topbar-left {
+  flex: 1;
+  min-width: 0;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-shrink: 0;
+}
+
+.brand-logo {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  color: #fff;
+  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.35);
+}
+
+.brand-title {
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: 0.2px;
+}
+
+.brand-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.search-wrap {
+  position: relative;
+  flex: 1;
+  max-width: 380px;
+  margin-left: 8px;
+}
+
+.search-icon {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 12px;
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.search-wrap input {
+  width: 100%;
+  padding-left: 30px;
+  border-radius: 999px;
+}
+
+.mini-active-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  cursor: pointer;
+  max-width: 320px;
+}
+
+.mini-active-pill:hover {
+  background: rgba(59, 130, 246, 0.22);
+}
+
+.mini-active-title {
+  font-weight: 600;
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mini-active-timer {
+  font-weight: 700;
+  color: var(--accent);
+  font-size: 12.5px;
+}
+
+.pulse-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--success);
+  box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
+  animation: pulse 1.8s infinite;
+  flex-shrink: 0;
+}
+
+@keyframes pulse {
+  0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
+  70% { box-shadow: 0 0 0 7px rgba(16, 185, 129, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+}
+
+/* Buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  color: var(--text-primary);
+  background: var(--bg-elevated);
+}
+
+.btn:hover {
+  filter: brightness(1.08);
+}
+
+.btn-primary {
+  background: linear-gradient(135deg, #3b82f6, #2563eb);
+  color: #fff;
+  box-shadow: 0 2px 10px rgba(37, 99, 235, 0.35);
+}
+
+.btn-success {
+  background: rgba(16, 185, 129, 0.16);
+  color: #10b981;
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+.btn-warning {
+  background: rgba(245, 158, 11, 0.15);
+  color: #f59e0b;
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+.btn-danger {
+  background: rgba(239, 68, 68, 0.14);
+  color: #ef4444;
+  border-color: rgba(239, 68, 68, 0.32);
+}
+
+.btn-ghost {
+  background: transparent;
+  border-color: var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.btn-ghost:hover {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.btn-subtle {
+  background: var(--bg-elevated);
+  border-color: var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.btn-subtle:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.btn-sm {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.btn-mini {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: none;
+  border-radius: 5px;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-mini:hover {
+  background: rgba(59, 130, 246, 0.25);
+}
+
+.btn-link {
+  background: none;
+  border: none;
+  color: var(--accent);
+  font-size: 11.5px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.btn-icon {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  border-radius: 5px;
+  padding: 4px 6px;
+  font-size: 13px;
+}
+
+.btn-icon:hover {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.icon-only {
+  width: 34px;
+  padding: 7px 0;
+}
+
+.full-width {
+  width: 100%;
+}
+
+/* Dropdown */
+.dropdown-wrap {
+  position: relative;
+}
+
+.dropdown-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  min-width: 230px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 40;
+}
+
+.dropdown-menu a,
+.dropdown-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  text-decoration: none;
+  color: var(--text-primary);
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+}
+
+.dropdown-menu a:hover,
+.dropdown-menu button:hover {
+  background: var(--bg-elevated);
+}
+
+/* 3-Pane Main Workspace */
+.workspace {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.left-pane {
+  width: var(--left-width);
+  min-width: 220px;
+  max-width: 420px;
+  background: var(--bg-surface);
+  border-right: 1px solid var(--border-subtle);
+  overflow-y: auto;
+  padding: 12px;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+.center-pane {
+  flex: 1;
+  min-width: 420px;
+  background: var(--bg-app);
+  padding: 14px 16px 10px;
+  gap: 12px;
+}
+
+.right-pane {
+  width: var(--right-width);
+  min-width: 300px;
+  max-width: 580px;
+  background: var(--bg-surface);
+  border-left: 1px solid var(--border-subtle);
+  overflow-y: auto;
+  flex-shrink: 0;
+}
+
+/* Splitters */
+.splitter {
+  width: 5px;
+  cursor: col-resize;
+  background: transparent;
+  transition: background 0.15s;
+  flex-shrink: 0;
+}
+
+.splitter:hover,
+.splitter.dragging {
+  background: var(--accent);
+}
+
+/* Left Sidebar Sections */
+.sidebar-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.section-header h3 {
+  margin: 0;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--text-secondary);
+}
+
+.hint-text {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: -4px;
+}
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 8px;
+}
+
+.stat-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 9px 10px;
+}
+
+.stat-card.accent {
+  border-color: rgba(59, 130, 246, 0.3);
+  background: linear-gradient(145deg, rgba(59, 130, 246, 0.12), var(--bg-elevated));
+}
+
+.stat-label {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.stat-value {
+  font-size: 16px;
+  font-weight: 700;
+  margin-top: 2px;
+}
+
+.nav-list, .field-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.nav-item:hover {
+  background: var(--bg-elevated);
+}
+
+.nav-item.active {
+  background: var(--accent-soft);
+  border-color: rgba(59, 130, 246, 0.35);
+}
+
+.nav-item.drag-over {
+  background: rgba(59, 130, 246, 0.25);
+  border-color: var(--accent);
+  transform: scale(1.01);
+}
+
+.stage-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.nav-item-name {
+  flex: 1;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nav-item-count {
+  font-size: 11.5px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--bg-input);
+  color: var(--text-secondary);
+}
+
+.nav-item-actions {
+  display: none;
+  gap: 2px;
+}
+
+.nav-item:hover .nav-item-actions {
+  display: flex;
+}
+
+.field-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+}
+
+.field-item-name {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+
+.field-type-badge {
+  font-size: 10.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-input);
+  color: var(--text-muted);
+}
+
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.filter-chip {
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.filter-chip.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+/* CENTER PANE: Dedicated Active Focus Zone */
+.active-focus-zone {
+  position: relative;
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.13), rgba(139, 92, 246, 0.08) 55%, var(--bg-surface));
+  border: 1.5px solid rgba(59, 130, 246, 0.38);
+  border-radius: var(--radius-lg);
+  padding: 12px 14px;
+  box-shadow: 0 8px 24px rgba(37, 99, 235, 0.12);
+  flex-shrink: 0;
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
+}
+
+.active-focus-zone.drag-over {
+  border-color: #60a5fa;
+  box-shadow: 0 0 0 3px var(--accent-glow), 0 10px 28px rgba(37, 99, 235, 0.28);
+  transform: scale(1.005);
+}
+
+.active-zone-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.active-zone-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.active-badge-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.wip-pill {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.active-empty-slot {
+  border: 2px dashed rgba(59, 130, 246, 0.35);
+  border-radius: var(--radius-md);
+  padding: 22px 16px;
+  text-align: center;
+  color: var(--text-secondary);
+  background: rgba(59, 130, 246, 0.04);
+  font-size: 13px;
+}
+
+.active-empty-slot strong {
+  color: var(--text-primary);
+}
+
+/* Active Spotlight Card */
+.active-card {
+  background: var(--bg-card);
+  border: 1px solid rgba(59, 130, 246, 0.45);
+  border-left: 5px solid var(--accent);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  cursor: grab;
+  box-shadow: var(--shadow-card);
+}
+
+.active-card:active {
+  cursor: grabbing;
+}
+
+.active-card.selected {
+  box-shadow: 0 0 0 2px var(--accent), var(--shadow-card);
+}
+
+.active-card-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.active-card-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.active-card-title {
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.active-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 4px;
+}
+
+.active-card-timer-box {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+.timer-readout {
+  text-align: right;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 7px 12px;
+  min-width: 148px;
+}
+
+.timer-session-val {
+  font-size: 20px;
+  font-weight: 800;
+  color: #60a5fa;
+  line-height: 1.15;
+}
+
+.timer-session-val.paused {
+  color: var(--warning);
+}
+
+.timer-total-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.active-card-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.active-card-actions-row {
+  display: flex;
+  gap: 5px;
+}
+
+.active-drop-overlay {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-lg);
+  background: rgba(15, 23, 42, 0.84);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 16px;
+  color: #fff;
+  font-weight: 700;
+  font-size: 14.5px;
+  pointer-events: none;
+  z-index: 5;
+}
+
+/* Board Toolbar & Multi-Stage Lanes */
+.board-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.board-toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.board-heading {
+  font-size: 12.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--text-secondary);
+}
+
+.filter-pill {
+  font-size: 11.5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.board-lanes {
+  flex: 1;
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 6px;
+  min-height: 0;
+}
+
+.lane {
+  width: 282px;
+  min-width: 262px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  display: flex;
+  flex-direction: column;
+  max-height: 100%;
+  flex-shrink: 0;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.lane.drag-over {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.lane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  gap: 8px;
+}
+
+.lane-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.lane-title {
+  font-weight: 700;
+  font-size: 13.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lane-count {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+
+.lane-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 80px;
+}
+
+.lane-empty {
+  text-align: center;
+  padding: 22px 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+  border: 1.5px dashed var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+/* Task Cards */
+.task-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-left: 4px solid #64748b;
+  border-radius: var(--radius-md);
+  padding: 10px 11px;
+  cursor: grab;
+  transition: transform 0.12s, background 0.12s, border-color 0.12s, box-shadow 0.12s;
+  box-shadow: var(--shadow-card);
+  position: relative;
+}
+
+.task-card:hover {
+  background: var(--bg-card-hover);
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+}
+
+.task-card.dragging {
+  opacity: 0.45;
+  transform: scale(0.98);
+}
+
+.task-card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft), var(--shadow-card);
+}
+
+.task-card.priority-urgent { border-left-color: #ef4444; }
+.task-card.priority-high { border-left-color: #f97316; }
+.task-card.priority-medium { border-left-color: #3b82f6; }
+.task-card.priority-low { border-left-color: #64748b; }
+
+.card-top-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.card-title {
+  font-weight: 600;
+  font-size: 13.5px;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.card-quick-start {
+  opacity: 0;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: none;
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: opacity 0.12s;
+}
+
+.task-card:hover .card-quick-start {
+  opacity: 1;
+}
+
+.card-quick-start:hover {
+  background: var(--accent);
+  color: #fff;
+}
+
+.card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 7px;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pill-time {
+  background: rgba(59, 130, 246, 0.12);
+  border-color: rgba(59, 130, 246, 0.25);
+  color: #60a5fa;
+  font-weight: 600;
+}
+
+.pill-schedule {
+  background: rgba(245, 158, 11, 0.1);
+  border-color: rgba(245, 158, 11, 0.25);
+  color: #fbbf24;
+}
+
+.pill-cf {
+  background: rgba(139, 92, 246, 0.11);
+  border-color: rgba(139, 92, 246, 0.24);
+  color: var(--text-secondary);
+}
+
+.pill-priority-urgent { background: rgba(239,68,68,0.16); color: #f87171; border-color: rgba(239,68,68,0.3); }
+.pill-priority-high { background: rgba(249,115,22,0.16); color: #fb923c; border-color: rgba(249,115,22,0.3); }
+.pill-priority-medium { background: rgba(59,130,246,0.14); color: #60a5fa; border-color: rgba(59,130,246,0.28); }
+.pill-priority-low { background: rgba(100,116,139,0.16); color: #94a3b8; border-color: rgba(100,116,139,0.3); }
+
+/* RIGHT PANE: Inspector & Today Overview */
+.inspector-overview,
+.inspector-content {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.inspector-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.inspector-title-input {
+  width: 100%;
+  font-size: 16px;
+  font-weight: 700;
+  padding: 8px 10px;
+}
+
+.inspector-block {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.block-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.block-title {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-secondary);
+}
+
+.form-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+}
+
+.form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.form-group label {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.time-summary-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.time-kpi {
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 7px 8px;
+}
+
+.time-kpi-label {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.time-kpi-val {
+  font-size: 12.5px;
+  font-weight: 700;
+  margin-top: 2px;
+  word-break: break-word;
+}
+
+/* Multiselect chips in inspector */
+.multi-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.multi-chip {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.multi-chip.selected {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.adhoc-row {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr auto;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-subtle);
+}
+
+/* Sessions & History Timeline */
+.tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 6px;
+}
+
+.tab-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.tab-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.timeline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 290px;
+  overflow-y: auto;
+}
+
+.session-item {
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+.session-item.running {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.08);
+}
+
+.session-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.session-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 3px;
+}
+
+.session-note-input {
+  width: 100%;
+  margin-top: 6px;
+  padding: 4px 7px;
+  font-size: 11.5px;
+}
+
+.stage-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.stage-bar-track {
+  flex: 1;
+  height: 7px;
+  background: var(--bg-input);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.stage-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+
+/* Modal */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+  padding: 16px;
+}
+
+.modal-dialog {
+  width: 100%;
+  max-width: 540px;
+  max-height: 88vh;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.modal-header h2 {
+  margin: 0;
+  font-size: 15.5px;
+}
+
+.modal-body {
+  padding: 16px 18px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.color-palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.color-swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+}
+
+.color-swatch.selected {
+  border-color: #fff;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+/* Toast Notifications */
+.toast-container {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 200;
+  max-width: 390px;
+}
+
+.toast {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-left: 4px solid var(--accent);
+  color: var(--text-primary);
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  font-size: 12.5px;
+  animation: toastIn 0.2s ease-out;
+}
+
+.toast.success { border-left-color: var(--success); }
+.toast.warning { border-left-color: var(--warning); }
+.toast.error { border-left-color: var(--danger); }
+
+@keyframes toastIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Scrollbar Styling */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.28);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.48);
+}
+
+  </style>
+</head>
+<body>
+  <div id="app-shell">
+    <!-- Top Header Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-logo">⚡</span>
+          <div>
+            <div class="brand-title">Work Process Tracker</div>
+            <div class="brand-sub">工作進度與工時追蹤器</div>
+          </div>
+        </div>
+        <div class="search-wrap">
+          <span class="search-icon">🔍</span>
+          <input id="global-search" type="search" placeholder="搜尋任務標題、描述或任何自定義欄位... (Ctrl+K)" autocomplete="off" />
+        </div>
+      </div>
+
+      <div class="topbar-center">
+        <div id="mini-active-pill" class="mini-active-pill hidden" title="點擊檢視進行中任務">
+          <span class="pulse-dot"></span>
+          <span id="mini-active-title" class="mini-active-title"></span>
+          <span id="mini-active-timer" class="mini-active-timer mono">00:00:00</span>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <button id="btn-new-task" class="btn btn-primary" title="快速建立新任務 (Ctrl+N)">＋ 新增任務</button>
+        <div class="dropdown-wrap">
+          <button id="btn-export-menu" class="btn btn-ghost" title="匯出資料或備份">⬇ 匯出</button>
+          <div id="export-menu" class="dropdown-menu hidden">
+            <a href="/api/export/csv" download>📊 匯出 Excel CSV（含所有動態欄位）</a>
+            <a href="/api/export/json" download>💾 匯出完整 JSON 備份</a>
+            <button id="btn-show-db-info" type="button">🗄 檢視資料庫路徑</button>
+          </div>
+        </div>
+        <button id="btn-theme" class="btn btn-ghost icon-only" title="切換深色 / 淺色主題">🌙</button>
+      </div>
+    </header>
+
+    <!-- 3-Pane Workspace -->
+    <main class="workspace">
+      <!-- LEFT PANE: Navigation, Stage Manager, Dynamic DB Fields -->
+      <aside id="left-pane" class="pane left-pane">
+        <section class="sidebar-section">
+          <div class="stats-grid">
+            <div class="stat-card accent">
+              <div class="stat-label">今日專注工時</div>
+              <div id="stat-today-time" class="stat-value mono">00:00:00</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">總任務數</div>
+              <div id="stat-total-tasks" class="stat-value mono">0</div>
+            </div>
+          </div>
+          <button id="btn-today-overview" class="btn btn-subtle full-width">📊 今日工時總覽</button>
+        </section>
+
+        <!-- Stages Section -->
+        <section class="sidebar-section">
+          <div class="section-header">
+            <h3>工作階段</h3>
+            <button id="btn-add-stage" class="btn-mini" title="新增自定義階段">＋ 階段</button>
+          </div>
+          <div class="hint-text">可拖曳任務卡至此直接切換階段</div>
+          <ul id="stage-nav-list" class="nav-list"></ul>
+        </section>
+
+        <!-- Dynamic Custom Fields Registry -->
+        <section class="sidebar-section">
+          <div class="section-header">
+            <h3>動態資料庫欄位</h3>
+            <button id="btn-add-field" class="btn-mini" title="自由新增資料庫欄位">＋ 欄位</button>
+          </div>
+          <div class="hint-text">隨時新增欄位，無痛寫入 SQLite</div>
+          <ul id="field-nav-list" class="field-list"></ul>
+        </section>
+
+        <!-- Priority Filter -->
+        <section class="sidebar-section">
+          <div class="section-header">
+            <h3>優先級篩選</h3>
+            <button id="btn-clear-filters" class="btn-link hidden">清除篩選</button>
+          </div>
+          <div id="priority-filter-bar" class="chip-row">
+            <button class="filter-chip" data-priority="urgent">🔴 緊急</button>
+            <button class="filter-chip" data-priority="high">🟠 高</button>
+            <button class="filter-chip" data-priority="medium">🔵 中</button>
+            <button class="filter-chip" data-priority="low">⚪ 低</button>
+          </div>
+        </section>
+      </aside>
+
+      <div class="splitter" data-splitter="left" title="拖曳調整左視窗寬度"></div>
+
+      <!-- CENTER PANE: Dedicated Active Focus Zone + Multi-Stage Kanban Board -->
+      <section id="center-pane" class="pane center-pane">
+        <!-- Dedicated Active Task Focus Zone -->
+        <div id="active-focus-zone" class="active-focus-zone" data-stage-kind="active">
+          <div class="active-zone-header">
+            <div class="active-zone-title">
+              <span class="active-badge-dot"></span>
+              <span id="active-stage-label">⚡ 現在進行中</span>
+              <span class="wip-pill">單一焦點位 · 拖入新任務自動將前任務移至排隊中</span>
+            </div>
+            <div id="active-zone-meta" class="active-zone-meta"></div>
+          </div>
+          <div id="active-slot-body" class="active-slot-body"></div>
+          <div id="active-drop-overlay" class="active-drop-overlay hidden">
+            <div id="active-drop-message">⚡ 放開立即開始計時</div>
+          </div>
+        </div>
+
+        <!-- Multi-Stage Board Lanes -->
+        <div class="board-toolbar">
+          <div class="board-toolbar-left">
+            <span class="board-heading">各階段任務看板</span>
+            <span id="active-filter-indicator" class="filter-pill hidden"></span>
+          </div>
+          <div class="board-toolbar-right">
+            <button id="btn-board-add-stage" class="btn btn-ghost btn-sm">＋ 新增自定義階段</button>
+          </div>
+        </div>
+
+        <div id="board-lanes" class="board-lanes"></div>
+      </section>
+
+      <div class="splitter" data-splitter="right" title="拖曳調整右視窗寬度"></div>
+
+      <!-- RIGHT PANE: Task Inspector / Dynamic Fields / Time Sessions / Today Summary -->
+      <aside id="right-pane" class="pane right-pane">
+        <div id="inspector-empty" class="inspector-overview"></div>
+        <div id="inspector-content" class="inspector-content hidden"></div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Modal Backdrop & Container -->
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div id="modal-dialog" class="modal-dialog" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h2 id="modal-title">標題</h2>
+        <button id="modal-close" class="btn-icon" aria-label="關閉">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script>
+/* Standalone Offline Local Database Engine for Work Process Tracker
+ *
+ * Implements the full hybrid relational + dynamic custom-field database in pure
+ * browser JavaScript with zero server or installation required:
+ * - Automatic persistence via IndexedDB (with localStorage fallback)
+ * - Optional direct local JSON file sync via File System Access API (when supported)
+ * - Full JSON backup export / import (compatible with the Python SQLite edition)
+ * - Excel-friendly UTF-8 BOM CSV export with all dynamic fields pivoted as columns
+ * - Atomic Single-WIP Active Slot auto-timing & auto-bump to `排隊中`
+ */
+
+(function () {
+  "use strict";
+
+  const IDB_NAME = "WorkProcessTrackerStandaloneDB";
+  const IDB_STORE = "state";
+  const IDB_KEY = "snapshot_v1";
+  const LS_KEY = "wpt_standalone_snapshot_v1";
+
+  const VALID_PRIORITIES = new Set(["low", "medium", "high", "urgent"]);
+  const VALID_FIELD_TYPES = new Set([
+    "text", "number", "date", "datetime", "select", "multiselect", "checkbox", "url",
+  ]);
+  const CORE_TASK_KEYS = new Set([
+    "id", "title", "description", "stage_id", "priority", "position",
+    "planned_start_at", "planned_end_at", "actual_start_at", "actual_end_at",
+    "total_active_seconds", "custom_fields", "created_at", "updated_at",
+    "archived", "auto_register_fields",
+  ]);
+
+  function nowIso() {
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    const offMin = -d.getTimezoneOffset();
+    const sign = offMin >= 0 ? "+" : "-";
+    const abs = Math.abs(offMin);
+    return (
+      `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
+      `T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}` +
+      `${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`
+    );
+  }
+
+  function todayPrefix() {
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+
+  function uid(prefix) {
+    const rand = Math.random().toString(16).slice(2, 10) + Date.now().toString(16).slice(-4);
+    return `${prefix}_${rand.slice(0, 12)}`;
+  }
+
+  function elapsedSeconds(startedAt, endedAt) {
+    const a = new Date(startedAt).getTime();
+    const b = new Date(endedAt).getTime();
+    if (Number.isNaN(a) || Number.isNaN(b)) return 0;
+    return Math.max(0, Math.floor((b - a) / 1000));
+  }
+
+  function sanitizeKey(raw) {
+    const s = String(raw || "").trim();
+    if (!s) throw new Error("欄位鍵名不可為空");
+    return s.replace(/["\\\x00-\x1f]/g, "_");
+  }
+
+  function inferFieldType(val) {
+    if (typeof val === "boolean") return "checkbox";
+    if (typeof val === "number" && !Number.isNaN(val)) return "number";
+    if (Array.isArray(val)) return "multiselect";
+    if (typeof val === "string") {
+      const v = val.trim();
+      if (/^https?:\/\//i.test(v)) return "url";
+      if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return "date";
+      if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(v)) return "datetime";
+    }
+    return "text";
+  }
+
+  function normalizeFieldValue(type, val) {
+    if (val === null || val === undefined) {
+      return type === "multiselect" ? [] : null;
+    }
+    if (type === "checkbox") {
+      if (typeof val === "boolean") return val;
+      if (typeof val === "string") return ["1", "true", "yes", "on"].includes(val.trim().toLowerCase());
+      return Boolean(val);
+    }
+    if (type === "number") {
+      if (val === "") return null;
+      if (typeof val === "number") return val;
+      const n = Number(val);
+      return Number.isNaN(n) ? val : n;
+    }
+    if (type === "multiselect") {
+      if (Array.isArray(val)) return val.map((x) => String(x).trim()).filter(Boolean);
+      if (typeof val === "string") return val.split(",").map((x) => x.trim()).filter(Boolean);
+      return [String(val)];
+    }
+    return val;
+  }
+
+  function createDefaultStore() {
+    const ts = nowIso();
+    return {
+      version: 1,
+      stages: [
+        { id: "in_progress", name: "現在進行中", kind: "active", color: "#3b82f6", icon: "⚡", position: 0, is_system: true, wip_limit: 1, created_at: ts },
+        { id: "queued", name: "排隊中", kind: "queue", color: "#f59e0b", icon: "📥", position: 1, is_system: true, wip_limit: null, created_at: ts },
+        { id: "todo", name: "待辦", kind: "backlog", color: "#6366f1", icon: "📋", position: 2, is_system: true, wip_limit: null, created_at: ts },
+        { id: "waiting", name: "等待中", kind: "waiting", color: "#ec4899", icon: "⏳", position: 3, is_system: true, wip_limit: null, created_at: ts },
+        { id: "done", name: "已完成", kind: "done", color: "#10b981", icon: "✅", position: 4, is_system: true, wip_limit: null, created_at: ts },
+      ],
+      fields: [
+        { id: "field_tags", field_key: "tags", label: "標籤", field_type: "multiselect", options: ["開發", "設計", "會議", "文件", "維運", "緊急"], default_value: [], show_on_card: true, required: false, position: 0, created_at: ts },
+        { id: "field_est_hours", field_key: "estimated_hours", label: "預估工時 (h)", field_type: "number", options: [], default_value: null, show_on_card: true, required: false, position: 1, created_at: ts },
+        { id: "field_owner", field_key: "owner", label: "窗口 / 相關人", field_type: "text", options: [], default_value: "", show_on_card: false, required: false, position: 2, created_at: ts },
+      ],
+      tasks: [],
+      time_sessions: [],
+      stage_transitions: [],
+      settings: { theme: "dark" },
+    };
+  }
+
+  // IndexedDB helpers with instant file:// safeguard and localStorage fallback
+  function openIdb(timeoutMs = 500) {
+    return new Promise((resolve, reject) => {
+      if (!window.indexedDB || window.location.protocol === "file:") {
+        return reject(new Error("Use localStorage on file://"));
+      }
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          reject(new Error("IndexedDB open timeout"));
+        }
+      }, timeoutMs);
+      try {
+        const req = indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(IDB_STORE)) {
+            db.createObjectStore(IDB_STORE);
+          }
+        };
+        req.onsuccess = () => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            resolve(req.result);
+          }
+        };
+        req.onerror = () => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            reject(req.error || new Error("IndexedDB open error"));
+          }
+        };
+      } catch (err) {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          reject(err);
+        }
+      }
+    });
+  }
+
+  async function loadSnapshot() {
+    try {
+      const db = await openIdb();
+      const val = await new Promise((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE, "readonly");
+        const getReq = tx.objectStore(IDB_STORE).get(IDB_KEY);
+        getReq.onsuccess = () => resolve(getReq.result);
+        getReq.onerror = () => reject(getReq.error);
+      });
+      db.close();
+      if (val && typeof val === "object" && Array.isArray(val.stages)) {
+        return val;
+      }
+    } catch (_) {
+      // Fallback to localStorage
+    }
+    try {
+      const raw = localStorage.getItem(LS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.stages)) return parsed;
+      }
+    } catch (_) {
+      // ignore
+    }
+    return createDefaultStore();
+  }
+
+  async function saveSnapshot(store) {
+    try {
+      localStorage.setItem(LS_KEY, JSON.stringify(store));
+    } catch (_) {
+      // ignore quota/private mode errors
+    }
+    try {
+      const db = await openIdb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE, "readwrite");
+        tx.objectStore(IDB_STORE).put(store, IDB_KEY);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    } catch (_) {
+      // ignore if IDB unavailable
+    }
+  }
+
+  class LocalTrackerEngine {
+    constructor() {
+      this.store = null;
+      this.readyPromise = this._init();
+      this.fileHandle = null;
+      this.linkedFileName = null;
+    }
+
+    async _init() {
+      this.store = await loadSnapshot();
+      // Normalize missing arrays if older backup imported
+      this.store.stages = this.store.stages || [];
+      this.store.fields = this.store.fields || [];
+      this.store.tasks = this.store.tasks || [];
+      this.store.time_sessions = this.store.time_sessions || [];
+      this.store.stage_transitions = this.store.stage_transitions || [];
+      this.store.settings = this.store.settings || { theme: "dark" };
+      if (this.store.stages.length === 0) {
+        this.store = createDefaultStore();
+        await saveSnapshot(this.store);
+      }
+    }
+
+    async persist() {
+      await saveSnapshot(this.store);
+      if (this.fileHandle) {
+        try {
+          const writable = await this.fileHandle.createWritable();
+          await writable.write(JSON.stringify(this.exportJsonObject(), null, 2));
+          await writable.close();
+        } catch (err) {
+          console.warn("Local file auto-sync failed:", err);
+        }
+      }
+    }
+
+    async linkLocalFile() {
+      if (!window.showSaveFilePicker) {
+        throw new Error("目前瀏覽器或 file:// 安全限制不支援直接綁定磁碟檔，請改用「匯出 JSON 備份 / 匯入 JSON 還原」，資料仍會自動保存在瀏覽器內建 IndexedDB。");
+      }
+      const handle = await window.showSaveFilePicker({
+        suggestedName: "work_process_tracker_data.json",
+        types: [{ description: "JSON Data File", accept: { "application/json": [".json"] } }],
+      });
+      this.fileHandle = handle;
+      this.linkedFileName = handle.name;
+      await this.persist();
+      return handle.name;
+    }
+
+    async importJsonText(jsonText) {
+      await this.readyPromise;
+      const data = JSON.parse(jsonText);
+      if (!data || !Array.isArray(data.stages) || !Array.isArray(data.tasks)) {
+        throw new Error("無效的備份 JSON 格式（缺少 stages 或 tasks）");
+      }
+      const importedFields = Array.isArray(data.custom_fields)
+        ? data.custom_fields
+        : Array.isArray(data.fields)
+          ? data.fields
+          : [];
+      this.store = {
+        version: 1,
+        stages: data.stages,
+        fields: importedFields,
+        tasks: data.tasks.map((t) => ({
+          id: t.id,
+          title: t.title,
+          description: t.description || "",
+          stage_id: t.stage_id,
+          priority: t.priority || "medium",
+          position: Number(t.position || 0),
+          planned_start_at: t.planned_start_at || null,
+          planned_end_at: t.planned_end_at || null,
+          actual_start_at: t.actual_start_at || null,
+          actual_end_at: t.actual_end_at || null,
+          total_active_seconds: Number(t.total_active_seconds || 0),
+          custom_fields: t.custom_fields || {},
+          created_at: t.created_at || nowIso(),
+          updated_at: t.updated_at || nowIso(),
+          archived: Boolean(t.archived),
+        })),
+        time_sessions: Array.isArray(data.time_sessions) ? data.time_sessions : [],
+        stage_transitions: Array.isArray(data.stage_transitions) ? data.stage_transitions : [],
+        settings: data.settings || this.store.settings || { theme: "dark" },
+      };
+      await this.persist();
+      return { tasks: this.store.tasks.length, stages: this.store.stages.length, fields: this.store.fields.length };
+    }
+
+    _stageByKind(kind) {
+      const s = this.store.stages.slice().sort((a, b) => a.position - b.position).find((x) => x.kind === kind);
+      if (!s) throw new Error(`找不到系統階段: ${kind}`);
+      return s;
+    }
+
+    _stageById(id) {
+      const s = this.store.stages.find((x) => x.id === id);
+      if (!s) throw new Error(`找不到階段: ${id}`);
+      return s;
+    }
+
+    _openSessionFor(taskId) {
+      return this.store.time_sessions.find((s) => s.task_id === taskId && !s.ended_at) || null;
+    }
+
+    _hydrateTask(raw, includeHistory = false) {
+      const mergedCf = {};
+      for (const f of this.store.fields) {
+        if (raw.custom_fields && Object.prototype.hasOwnProperty.call(raw.custom_fields, f.field_key)) {
+          mergedCf[f.field_key] = raw.custom_fields[f.field_key];
+        } else {
+          mergedCf[f.field_key] = f.default_value;
+        }
+      }
+      if (raw.custom_fields) {
+        for (const [k, v] of Object.entries(raw.custom_fields)) {
+          if (!Object.prototype.hasOwnProperty.call(mergedCf, k)) mergedCf[k] = v;
+        }
+      }
+      const openSess = this._openSessionFor(raw.id);
+      const curElapsed = openSess ? elapsedSeconds(openSess.started_at, nowIso()) : 0;
+      const out = {
+        ...raw,
+        custom_fields: mergedCf,
+        active_session: openSess ? { ...openSess } : null,
+        effective_active_seconds: (raw.total_active_seconds || 0) + curElapsed,
+      };
+      if (includeHistory) {
+        const taskTitleMap = Object.fromEntries(this.store.tasks.map((t) => [t.id, t.title]));
+        const stageNameMap = Object.fromEntries(this.store.stages.map((s) => [s.id, s.name]));
+        out.sessions = this.store.time_sessions
+          .filter((s) => s.task_id === raw.id)
+          .sort((a, b) => (b.started_at || "").localeCompare(a.started_at || ""))
+          .map((s) => ({
+            ...s,
+            bumped_by_title: s.bumped_by_task_id ? taskTitleMap[s.bumped_by_task_id] || null : null,
+          }));
+        out.transitions = this.store.stage_transitions
+          .filter((tr) => tr.task_id === raw.id)
+          .sort((a, b) => (b.transitioned_at || "").localeCompare(a.transitioned_at || ""))
+          .map((tr) => ({
+            ...tr,
+            from_stage_name: tr.from_stage_id ? stageNameMap[tr.from_stage_id] || null : null,
+            to_stage_name: stageNameMap[tr.to_stage_id] || tr.to_stage_id,
+          }));
+      }
+      return out;
+    }
+
+    _autoRegisterCustomFields(incoming, autoRegister = true) {
+      if (!incoming) return {};
+      const byKey = Object.fromEntries(this.store.fields.map((f) => [f.field_key, f]));
+      let nextPos = this.store.fields.reduce((m, f) => Math.max(m, f.position || 0), -1) + 1;
+      const result = {};
+      const ts = nowIso();
+
+      for (const [rawKey, rawVal] of Object.entries(incoming)) {
+        const key = sanitizeKey(rawKey);
+        if (byKey[key]) {
+          result[key] = normalizeFieldValue(byKey[key].field_type, rawVal);
+        } else {
+          const inferred = inferFieldType(rawVal);
+          const val = normalizeFieldValue(inferred, rawVal);
+          result[key] = val;
+          if (autoRegister) {
+            const newField = {
+              id: uid("field"),
+              field_key: key,
+              label: key,
+              field_type: inferred,
+              options: inferred === "multiselect" && Array.isArray(val) ? [...val] : [],
+              default_value: null,
+              show_on_card: true,
+              required: false,
+              position: nextPos++,
+              created_at: ts,
+            };
+            this.store.fields.push(newField);
+            byKey[key] = newField;
+          }
+        }
+      }
+      return result;
+    }
+
+    _closeOpenSessions(task, endTs, endReason, bumpedByTaskId = null) {
+      let added = 0;
+      for (const s of this.store.time_sessions) {
+        if (s.task_id === task.id && !s.ended_at) {
+          const dur = elapsedSeconds(s.started_at, endTs);
+          s.ended_at = endTs;
+          s.duration_seconds = dur;
+          s.end_reason = endReason;
+          s.bumped_by_task_id = bumpedByTaskId;
+          added += dur;
+        }
+      }
+      if (added > 0) {
+        task.total_active_seconds = (task.total_active_seconds || 0) + added;
+        task.updated_at = endTs;
+      }
+      return added;
+    }
+
+    _bumpExistingActiveTasks(incomingTaskId, ts) {
+      const activeStage = this._stageByKind("active");
+      const queueStage = this._stageByKind("queue");
+      const activeTasks = this.store.tasks.filter(
+        (t) => t.stage_id === activeStage.id && t.id !== incomingTaskId && !t.archived
+      );
+      if (activeTasks.length === 0) return null;
+
+      const qTasks = this.store.tasks.filter((t) => t.stage_id === queueStage.id && !t.archived);
+      let nextPos = qTasks.reduce((m, t) => Math.min(m, t.position), 100) - 10;
+      let firstBumped = null;
+
+      for (const at of activeTasks) {
+        if (!firstBumped) firstBumped = at;
+        this._closeOpenSessions(at, ts, "bumped_by_new_task", incomingTaskId);
+        at.stage_id = queueStage.id;
+        at.position = nextPos;
+        at.updated_at = ts;
+        nextPos -= 10;
+        this.store.stage_transitions.push({
+          id: uid("tr"),
+          task_id: at.id,
+          from_stage_id: activeStage.id,
+          to_stage_id: queueStage.id,
+          transitioned_at: ts,
+          reason: "auto_bump",
+          meta: { bumped_by_task_id: incomingTaskId },
+        });
+      }
+      return firstBumped;
+    }
+
+    listStages() {
+      return this.store.stages.slice().sort((a, b) => a.position - b.position);
+    }
+
+    listFields() {
+      return this.store.fields.slice().sort((a, b) => a.position - b.position);
+    }
+
+    listTasks() {
+      return this.store.tasks
+        .filter((t) => !t.archived)
+        .sort((a, b) => a.position - b.position)
+        .map((t) => this._hydrateTask(t, false));
+    }
+
+    getSummary() {
+      const prefix = todayPrefix();
+      const tsNow = nowIso();
+      const stageCounts = {};
+      for (const t of this.store.tasks) {
+        if (!t.archived) {
+          stageCounts[t.stage_id] = (stageCounts[t.stage_id] || 0) + 1;
+        }
+      }
+      const taskMap = Object.fromEntries(this.store.tasks.map((t) => [t.id, t]));
+      let todaySecs = 0;
+      const todaySessions = this.store.time_sessions
+        .filter((s) => (s.started_at || "").startsWith(prefix) || !s.ended_at)
+        .sort((a, b) => (b.started_at || "").localeCompare(a.started_at || ""))
+        .map((s) => {
+          const dur = s.ended_at ? (s.duration_seconds || 0) : elapsedSeconds(s.started_at, tsNow);
+          todaySecs += dur;
+          const tk = taskMap[s.task_id];
+          return {
+            ...s,
+            task_title: tk ? tk.title : "(已刪除任務)",
+            duration_seconds: dur,
+          };
+        });
+
+      const storageEngine = window.location.protocol === "file:" ? "瀏覽器本機儲存 (localStorage)" : "瀏覽器內建 IndexedDB";
+      const dbLabel = this.linkedFileName
+        ? `${storageEngine} + 本機檔自動同步 (${this.linkedFileName})`
+        : `${storageEngine}（單檔純離線免安裝版）`;
+
+      return {
+        date: prefix,
+        today_active_seconds: todaySecs,
+        stage_counts: stageCounts,
+        total_tasks: Object.values(stageCounts).reduce((a, b) => a + b, 0),
+        today_sessions: todaySessions,
+        theme: this.store.settings?.theme || "dark",
+        db_path: dbLabel,
+        stages_count: this.store.stages.length,
+      };
+    }
+
+    exportCsvText() {
+      const stageMap = Object.fromEntries(this.store.stages.map((s) => [s.id, s.name]));
+      const fields = this.listFields();
+      const tasks = this.store.tasks.map((t) => this._hydrateTask(t, false));
+      const knownKeys = fields.map((f) => f.field_key);
+      const extraKeys = [];
+      for (const t of tasks) {
+        for (const k of Object.keys(t.custom_fields || {})) {
+          if (!knownKeys.includes(k) && !extraKeys.includes(k)) extraKeys.push(k);
+        }
+      }
+      const labelMap = Object.fromEntries(fields.map((f) => [f.field_key, f.label]));
+      const allCfKeys = [...knownKeys, ...extraKeys];
+
+      const esc = (v) => {
+        const s = String(v ?? "");
+        if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+        return s;
+      };
+
+      const headers = [
+        "任務ID", "標題", "階段", "優先級", "描述",
+        "預定開始", "預定結束", "實際開始", "實際完成",
+        "累計耗時(秒)", "累計耗時(格式化)", "建立時間", "更新時間",
+        ...allCfKeys.map((k) => labelMap[k] || k),
+      ];
+      const rows = [headers.map(esc).join(",")];
+
+      for (const t of tasks) {
+        const secs = t.effective_active_seconds || 0;
+        const h = Math.floor(secs / 3600);
+        const m = Math.floor((secs % 3600) / 60);
+        const s = secs % 60;
+        const fmt = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+        const cols = [
+          t.id, t.title, stageMap[t.stage_id] || t.stage_id, t.priority, t.description,
+          t.planned_start_at || "", t.planned_end_at || "", t.actual_start_at || "", t.actual_end_at || "",
+          secs, fmt, t.created_at, t.updated_at,
+        ];
+        for (const k of allCfKeys) {
+          const val = t.custom_fields?.[k];
+          if (Array.isArray(val)) cols.push(val.join(", "));
+          else if (typeof val === "boolean") cols.push(val ? "是" : "否");
+          else if (val === null || val === undefined) cols.push("");
+          else cols.push(String(val));
+        }
+        rows.push(cols.map(esc).join(","));
+      }
+      return "\ufeff" + rows.join("\r\n");
+    }
+
+    exportJsonObject() {
+      return {
+        exported_at: nowIso(),
+        stages: this.listStages(),
+        custom_fields: this.listFields(),
+        tasks: this.store.tasks.map((t) => this._hydrateTask(t, false)),
+        time_sessions: this.store.time_sessions,
+        stage_transitions: this.store.stage_transitions,
+        settings: this.store.settings,
+      };
+    }
+
+    async handleRequest(path, options = {}) {
+      await this.readyPromise;
+      const method = (options.method || "GET").toUpperCase();
+      const body = typeof options.body === "string"
+        ? (options.body ? JSON.parse(options.body) : {})
+        : (options.body || {});
+      const [cleanPath] = path.split("?");
+      const parts = cleanPath.replace(/^\/+|\/+$/g, "").split("/");
+
+      if (cleanPath === "/api/heartbeat" || cleanPath === "/api/shutdown") {
+        return { ok: true };
+      }
+
+      if (cleanPath === "/api/bootstrap" && method === "GET") {
+        return {
+          stages: this.listStages(),
+          fields: this.listFields(),
+          tasks: this.listTasks(),
+          summary: this.getSummary(),
+        };
+      }
+
+      if (cleanPath === "/api/summary" && method === "GET") {
+        return this.getSummary();
+      }
+
+      if (cleanPath === "/api/settings" && method === "POST") {
+        this.store.settings = this.store.settings || {};
+        this.store.settings[body.key] = body.value;
+        await this.persist();
+        return { key: body.key, value: body.value };
+      }
+
+      // Stages
+      if (cleanPath === "/api/stages" && method === "POST") {
+        const name = String(body.name || "").trim();
+        if (!name) throw new Error("階段名稱不可為空");
+        const doneStage = this.store.stages.find((s) => s.kind === "done");
+        let pos;
+        if (doneStage) {
+          pos = doneStage.position;
+          for (const st of this.store.stages) {
+            if (st.position >= pos) st.position += 1;
+          }
+        } else {
+          pos = this.store.stages.reduce((m, s) => Math.max(m, s.position), -1) + 1;
+        }
+        const stage = {
+          id: uid("stage"),
+          name,
+          kind: body.kind || "custom",
+          color: body.color || "#8b5cf6",
+          icon: body.icon || "📌",
+          position: pos,
+          is_system: false,
+          wip_limit: body.wip_limit ?? null,
+          created_at: nowIso(),
+        };
+        this.store.stages.push(stage);
+        await this.persist();
+        return { stage };
+      }
+
+      if (parts.length === 3 && parts[1] === "stages") {
+        const sid = decodeURIComponent(parts[2]);
+        const st = this._stageById(sid);
+        if (method === "PATCH" || method === "PUT") {
+          const name = String(body.name ?? st.name).trim();
+          if (!name) throw new Error("階段名稱不可為空");
+          st.name = name;
+          st.color = body.color ?? st.color;
+          st.icon = body.icon ?? st.icon;
+          await this.persist();
+          return { stage: st };
+        }
+        if (method === "DELETE") {
+          if (st.is_system) throw new Error("系統核心階段無法刪除（仍可修改名稱與色標）");
+          const fallback = this._stageByKind("backlog");
+          let moved = 0;
+          const ts = nowIso();
+          for (const t of this.store.tasks) {
+            if (t.stage_id === sid) {
+              t.stage_id = fallback.id;
+              t.updated_at = ts;
+              moved += 1;
+            }
+          }
+          this.store.stages = this.store.stages.filter((s) => s.id !== sid);
+          await this.persist();
+          return { deleted_stage_id: sid, moved_tasks: moved, fallback_stage_id: fallback.id };
+        }
+      }
+
+      // Dynamic Custom Fields
+      if (cleanPath === "/api/fields" && method === "POST") {
+        const label = String(body.label || "").trim();
+        if (!label) throw new Error("欄位名稱不可為空");
+        const ftype = body.field_type || "text";
+        if (!VALID_FIELD_TYPES.has(ftype)) throw new Error(`不支援的欄位型別: ${ftype}`);
+        let key = body.field_key ? sanitizeKey(body.field_key) : sanitizeKey(label.toLowerCase().replace(/[^a-zA-Z0-9_\u4e00-\u9fff]+/g, "_").replace(/^_+|_+$/g, "") || uid("f"));
+        if (this.store.fields.some((f) => f.field_key === key)) {
+          throw new Error(`欄位鍵名已存在: ${key}`);
+        }
+        const maxPos = this.store.fields.reduce((m, f) => Math.max(m, f.position || 0), -1);
+        const field = {
+          id: uid("field"),
+          field_key: key,
+          label,
+          field_type: ftype,
+          options: Array.isArray(body.options) ? body.options.map((x) => String(x).trim()).filter(Boolean) : [],
+          default_value: normalizeFieldValue(ftype, body.default_value ?? null),
+          show_on_card: body.show_on_card !== false,
+          required: Boolean(body.required),
+          position: maxPos + 1,
+          created_at: nowIso(),
+        };
+        this.store.fields.push(field);
+        await this.persist();
+        return { field };
+      }
+
+      if (parts.length === 3 && parts[1] === "fields") {
+        const fid = decodeURIComponent(parts[2]);
+        const f = this.store.fields.find((x) => x.id === fid);
+        if (!f) throw new Error(`找不到欄位: ${fid}`);
+        if (method === "PATCH" || method === "PUT") {
+          if (body.label !== undefined) {
+            const lbl = String(body.label).trim();
+            if (!lbl) throw new Error("欄位名稱不可為空");
+            f.label = lbl;
+          }
+          if (body.field_type !== undefined) f.field_type = body.field_type;
+          if (Array.isArray(body.options)) f.options = body.options.map((x) => String(x).trim()).filter(Boolean);
+          if (body.show_on_card !== undefined) f.show_on_card = Boolean(body.show_on_card);
+          if (body.required !== undefined) f.required = Boolean(body.required);
+          await this.persist();
+          return { field: f };
+        }
+        if (method === "DELETE") {
+          this.store.fields = this.store.fields.filter((x) => x.id !== fid);
+          await this.persist();
+          return { deleted_field_id: fid, field_key: f.field_key };
+        }
+      }
+
+      // Tasks
+      if (cleanPath === "/api/tasks" && method === "POST") {
+        const title = String(body.title || "").trim();
+        if (!title) throw new Error("任務標題不可為空");
+        const priority = body.priority || "medium";
+        if (!VALID_PRIORITIES.has(priority)) throw new Error(`無效優先級: ${priority}`);
+        const targetStage = body.stage_id ? this._stageById(body.stage_id) : this._stageByKind("backlog");
+
+        const incomingCf = { ...(body.custom_fields || {}) };
+        for (const [k, v] of Object.entries(body)) {
+          if (!CORE_TASK_KEYS.has(k)) incomingCf[k] = v;
+        }
+        const normCf = this._autoRegisterCustomFields(incomingCf, body.auto_register_fields !== false);
+
+        const ts = nowIso();
+        const taskId = uid("task");
+        let bumped = null;
+        if (targetStage.kind === "active") {
+          bumped = this._bumpExistingActiveTasks(taskId, ts);
+        }
+        const stageTasks = this.store.tasks.filter((t) => t.stage_id === targetStage.id && !t.archived);
+        const maxPos = stageTasks.reduce((m, t) => Math.max(m, t.position || 0), 0);
+
+        const task = {
+          id: taskId,
+          title,
+          description: String(body.description || ""),
+          stage_id: targetStage.id,
+          priority,
+          position: body.position !== undefined ? Number(body.position) : maxPos + 100,
+          planned_start_at: body.planned_start_at || null,
+          planned_end_at: body.planned_end_at || null,
+          actual_start_at: targetStage.kind === "active" ? ts : null,
+          actual_end_at: targetStage.kind === "done" ? ts : null,
+          total_active_seconds: 0,
+          custom_fields: normCf,
+          created_at: ts,
+          updated_at: ts,
+          archived: false,
+        };
+        this.store.tasks.push(task);
+        this.store.stage_transitions.push({
+          id: uid("tr"),
+          task_id: taskId,
+          from_stage_id: null,
+          to_stage_id: targetStage.id,
+          transitioned_at: ts,
+          reason: "created",
+          meta: {},
+        });
+        if (targetStage.kind === "active") {
+          this.store.time_sessions.push({
+            id: uid("sess"),
+            task_id: taskId,
+            started_at: ts,
+            ended_at: null,
+            duration_seconds: null,
+            end_reason: null,
+            bumped_by_task_id: null,
+            note: "",
+          });
+        }
+        await this.persist();
+        const hydrated = this._hydrateTask(task, true);
+        if (bumped) hydrated.bumped_task_id = bumped.id;
+        return { task: hydrated, fields: this.listFields() };
+      }
+
+      if (parts.length === 3 && parts[1] === "tasks") {
+        const tid = decodeURIComponent(parts[2]);
+        const task = this.store.tasks.find((t) => t.id === tid);
+        if (!task) throw new Error(`找不到任務: ${tid}`);
+
+        if (method === "GET") {
+          return { task: this._hydrateTask(task, true) };
+        }
+        if (method === "PATCH" || method === "PUT") {
+          if (body.title !== undefined) {
+            const nt = String(body.title).trim();
+            if (!nt) throw new Error("任務標題不可為空");
+            task.title = nt;
+          }
+          if (body.description !== undefined) task.description = String(body.description);
+          if (body.priority !== undefined) task.priority = body.priority;
+          if (Object.prototype.hasOwnProperty.call(body, "planned_start_at")) task.planned_start_at = body.planned_start_at || null;
+          if (Object.prototype.hasOwnProperty.call(body, "planned_end_at")) task.planned_end_at = body.planned_end_at || null;
+
+          const incomingCf = { ...(body.custom_fields || {}) };
+          for (const [k, v] of Object.entries(body)) {
+            if (!CORE_TASK_KEYS.has(k)) incomingCf[k] = v;
+          }
+          if (Object.keys(incomingCf).length > 0) {
+            const norm = this._autoRegisterCustomFields(incomingCf, body.auto_register_fields !== false);
+            task.custom_fields = { ...(task.custom_fields || {}), ...norm };
+          }
+          task.updated_at = nowIso();
+          await this.persist();
+          return { task: this._hydrateTask(task, true), fields: this.listFields() };
+        }
+        if (method === "DELETE") {
+          this.store.tasks = this.store.tasks.filter((t) => t.id !== tid);
+          this.store.time_sessions = this.store.time_sessions.filter((s) => s.task_id !== tid);
+          this.store.stage_transitions = this.store.stage_transitions.filter((tr) => tr.task_id !== tid);
+          await this.persist();
+          return { deleted_task_id: tid, title: task.title };
+        }
+      }
+
+      // Move task (Atomic Auto-Timer + Auto-Bump!)
+      if (parts.length === 4 && parts[1] === "tasks" && parts[3] === "move" && method === "POST") {
+        const tid = decodeURIComponent(parts[2]);
+        const task = this.store.tasks.find((t) => t.id === tid);
+        if (!task) throw new Error(`找不到任務: ${tid}`);
+        const targetStage = this._stageById(body.stage_id);
+        const fromStage = this.store.stages.find((s) => s.id === task.stage_id);
+        const ts = nowIso();
+        let bumped = null;
+
+        if (task.stage_id === targetStage.id) {
+          if (body.position !== null && body.position !== undefined) {
+            task.position = Number(body.position);
+            task.updated_at = ts;
+          }
+          if (targetStage.kind === "active" && !this._openSessionFor(task.id)) {
+            this.store.time_sessions.push({
+              id: uid("sess"),
+              task_id: task.id,
+              started_at: ts,
+              ended_at: null,
+              duration_seconds: null,
+              end_reason: null,
+              bumped_by_task_id: null,
+              note: "",
+            });
+          }
+        } else {
+          if (fromStage && fromStage.kind === "active") {
+            const reason = targetStage.kind === "done" ? "completed" : "moved_stage";
+            this._closeOpenSessions(task, ts, reason);
+          }
+
+          if (targetStage.kind === "active") {
+            bumped = this._bumpExistingActiveTasks(task.id, ts);
+            task.stage_id = targetStage.id;
+            task.position = 0;
+            if (!task.actual_start_at) task.actual_start_at = ts;
+            task.actual_end_at = null;
+            task.updated_at = ts;
+            this.store.time_sessions.push({
+              id: uid("sess"),
+              task_id: task.id,
+              started_at: ts,
+              ended_at: null,
+              duration_seconds: null,
+              end_reason: null,
+              bumped_by_task_id: null,
+              note: "",
+            });
+          } else {
+            let pos = body.position;
+            if (pos === null || pos === undefined) {
+              const stageTasks = this.store.tasks.filter((t) => t.stage_id === targetStage.id && !t.archived);
+              pos = stageTasks.reduce((m, t) => Math.max(m, t.position || 0), 0) + 100;
+            }
+            if (targetStage.kind === "done") task.actual_end_at = ts;
+            else if (fromStage && fromStage.kind === "done") task.actual_end_at = null;
+            task.stage_id = targetStage.id;
+            task.position = Number(pos);
+            task.updated_at = ts;
+          }
+
+          this.store.stage_transitions.push({
+            id: uid("tr"),
+            task_id: task.id,
+            from_stage_id: fromStage ? fromStage.id : null,
+            to_stage_id: targetStage.id,
+            transitioned_at: ts,
+            reason: body.reason || "manual_drag",
+            meta: {},
+          });
+        }
+
+        await this.persist();
+        return {
+          task: this._hydrateTask(task, true),
+          bumped_task: bumped ? this._hydrateTask(bumped, true) : null,
+        };
+      }
+
+      // Toggle active timer
+      if (parts.length === 4 && parts[1] === "tasks" && parts[3] === "toggle-timer" && method === "POST") {
+        const tid = decodeURIComponent(parts[2]);
+        const task = this.store.tasks.find((t) => t.id === tid);
+        if (!task) throw new Error(`找不到任務: ${tid}`);
+        const ts = nowIso();
+        let action;
+        if (this._openSessionFor(task.id)) {
+          this._closeOpenSessions(task, ts, "paused");
+          action = "paused";
+        } else {
+          this.store.time_sessions.push({
+            id: uid("sess"),
+            task_id: task.id,
+            started_at: ts,
+            ended_at: null,
+            duration_seconds: null,
+            end_reason: null,
+            bumped_by_task_id: null,
+            note: "",
+          });
+          if (!task.actual_start_at) task.actual_start_at = ts;
+          task.updated_at = ts;
+          action = "resumed";
+        }
+        await this.persist();
+        return { action, task: this._hydrateTask(task, true) };
+      }
+
+      // Session note update
+      if (parts.length === 3 && parts[1] === "sessions" && (method === "PATCH" || method === "PUT")) {
+        const sid = decodeURIComponent(parts[2]);
+        const sess = this.store.time_sessions.find((s) => s.id === sid);
+        if (!sess) throw new Error(`找不到時段紀錄: ${sid}`);
+        sess.note = String(body.note || "");
+        await this.persist();
+        return { session: sess };
+      }
+
+      throw new Error(`未知操作: ${method} ${path}`);
+    }
+  }
+
+  function downloadBlob(content, filename, mimeType) {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  const engine = new LocalTrackerEngine();
+  window.__WPT_STANDALONE__ = {
+    engine,
+    api: (path, options) => engine.handleRequest(path, options),
+    downloadCsv: async () => {
+      await engine.readyPromise;
+      downloadBlob(engine.exportCsvText(), "work_process_tracker_export.csv", "text/csv;charset=utf-8");
+    },
+    downloadJson: async () => {
+      await engine.readyPromise;
+      downloadBlob(
+        JSON.stringify(engine.exportJsonObject(), null, 2),
+        "work_process_tracker_backup.json",
+        "application/json;charset=utf-8"
+      );
+    },
+    linkLocalFile: () => engine.linkLocalFile(),
+    importJsonText: (txt) => engine.importJsonText(txt),
+  };
+})();
+
+  </script>
+  <script>
+/* Work Process Tracker — 3-Pane Interactive Frontend */
+
+const STATE = {
+  stages: [],
+  fields: [],
+  tasks: [],
+  summary: null,
+  selectedTaskId: null,
+  selectedTaskDetail: null,
+  inspectorTab: "sessions",
+  filters: {
+    search: "",
+    priority: null,
+    stageFocus: null,
+  },
+  draggingTaskId: null,
+  theme: "dark",
+};
+
+const PRIORITY_META = {
+  urgent: { label: "緊急", icon: "🔴" },
+  high: { label: "高", icon: "🟠" },
+  medium: { label: "中", icon: "🔵" },
+  low: { label: "低", icon: "⚪" },
+};
+
+const FIELD_TYPE_LABELS = {
+  text: "文字",
+  number: "數字",
+  date: "日期",
+  datetime: "日期時間",
+  select: "單選",
+  multiselect: "多選",
+  checkbox: "勾選",
+  url: "網址",
+};
+
+const END_REASON_LABELS = {
+  bumped_by_new_task: "被新任務移至排隊",
+  moved_stage: "移動階段",
+  completed: "任務完成",
+  paused: "手動暫停",
+  manual_stop: "手動停止",
+};
+
+const COLOR_PRESETS = [
+  "#3b82f6", "#6366f1", "#8b5cf6", "#ec4899",
+  "#ef4444", "#f97316", "#f59e0b", "#10b981",
+  "#14b8a6", "#06b6d4", "#64748b",
+];
+
+// ---------------------------------------------------------------------------
+// API Helpers
+// ---------------------------------------------------------------------------
+
+async function api(path, options = {}) {
+  const opts = {
+    headers: { "Content-Type": "application/json" },
+    ...options,
+  };
+  if (opts.body && typeof opts.body !== "string") {
+    opts.body = JSON.stringify(opts.body);
+  }
+  const resp = await fetch(path, opts);
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data.error || `HTTP ${resp.status}`);
+  }
+  return data;
+}
+
+// ---------------------------------------------------------------------------
+// Formatting Utilities
+// ---------------------------------------------------------------------------
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function formatDuration(totalSeconds) {
+  const secs = Math.max(0, Math.floor(totalSeconds || 0));
+  const h = Math.floor(secs / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  const s = secs % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+function formatDurationCompact(totalSeconds) {
+  const secs = Math.max(0, Math.floor(totalSeconds || 0));
+  if (secs < 60) return `${secs}s`;
+  const h = Math.floor(secs / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m ${secs % 60}s`;
+}
+
+function formatDateTime(isoStr) {
+  if (!isoStr) return "—";
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return isoStr;
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function formatShortDateTime(isoStr) {
+  if (!isoStr) return "";
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return isoStr;
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function toDatetimeLocalValue(isoStr) {
+  if (!isoStr) return "";
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function fromDatetimeLocalValue(val) {
+  if (!val) return null;
+  const d = new Date(val);
+  if (Number.isNaN(d.getTime())) return val;
+  const pad = (n) => String(n).padStart(2, "0");
+  const offsetMin = -d.getTimezoneOffset();
+  const sign = offsetMin >= 0 ? "+" : "-";
+  const absMin = Math.abs(offsetMin);
+  const offH = pad(Math.floor(absMin / 60));
+  const offM = pad(absMin % 60);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:00${sign}${offH}:${offM}`;
+}
+
+function getLiveSessionSeconds(session) {
+  if (!session || !session.started_at) return 0;
+  if (session.ended_at) return session.duration_seconds || 0;
+  const startMs = new Date(session.started_at).getTime();
+  return Math.max(0, Math.floor((Date.now() - startMs) / 1000));
+}
+
+function getLiveTaskTotalSeconds(task) {
+  const base = task.total_active_seconds || 0;
+  if (task.active_session && !task.active_session.ended_at) {
+    return base + getLiveSessionSeconds(task.active_session);
+  }
+  return base;
+}
+
+function getStageById(id) {
+  return STATE.stages.find((s) => s.id === id);
+}
+
+function getActiveStage() {
+  return STATE.stages.find((s) => s.kind === "active");
+}
+
+function getStageByKind(kind) {
+  return STATE.stages.find((s) => s.kind === kind);
+}
+
+function getActiveTask() {
+  const activeStage = getActiveStage();
+  if (!activeStage) return null;
+  return STATE.tasks.find((t) => t.stage_id === activeStage.id) || null;
+}
+
+// ---------------------------------------------------------------------------
+// Toast Notifications
+// ---------------------------------------------------------------------------
+
+function showToast(message, type = "info", durationMs = 3600) {
+  const container = document.getElementById("toast-container");
+  const el = document.createElement("div");
+  el.className = `toast ${type}`;
+  el.textContent = message;
+  container.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = "0";
+    el.style.transform = "translateY(8px)";
+    el.style.transition = "opacity 0.2s, transform 0.2s";
+    setTimeout(() => el.remove(), 220);
+  }, durationMs);
+}
+
+// ---------------------------------------------------------------------------
+// Data Loading & Sync
+// ---------------------------------------------------------------------------
+
+async function loadBootstrap(preserveSelection = true) {
+  const data = await api("/api/bootstrap");
+  STATE.stages = data.stages;
+  STATE.fields = data.fields;
+  STATE.tasks = data.tasks;
+  STATE.summary = data.summary;
+
+  if (data.summary && data.summary.theme) {
+    applyTheme(data.summary.theme, false);
+  }
+
+  if (preserveSelection && STATE.selectedTaskId) {
+    const stillExists = STATE.tasks.some((t) => t.id === STATE.selectedTaskId);
+    if (stillExists) {
+      await loadTaskDetail(STATE.selectedTaskId, false);
+    } else {
+      STATE.selectedTaskId = null;
+      STATE.selectedTaskDetail = null;
+    }
+  }
+
+  renderAll();
+}
+
+async function loadTaskDetail(taskId, shouldRender = true) {
+  STATE.selectedTaskId = taskId;
+  const res = await api(`/api/tasks/${encodeURIComponent(taskId)}`);
+  STATE.selectedTaskDetail = res.task;
+  // Sync summary version in STATE.tasks
+  const idx = STATE.tasks.findIndex((t) => t.id === taskId);
+  if (idx >= 0) STATE.tasks[idx] = { ...STATE.tasks[idx], ...res.task };
+  if (shouldRender) {
+    renderBoardSelection();
+    renderRightPane();
+  }
+}
+
+function getFilteredTasks() {
+  const q = STATE.filters.search.trim().toLowerCase();
+  const prio = STATE.filters.priority;
+  return STATE.tasks.filter((t) => {
+    if (prio && t.priority !== prio) return false;
+    if (q) {
+      const hay = `${t.title} ${t.description} ${JSON.stringify(t.custom_fields || {})}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Core Drag & Drop + Move Engine
+// ---------------------------------------------------------------------------
+
+async function moveTaskToStage(taskId, targetStageId, position = null) {
+  const prevActive = getActiveTask();
+  const targetStage = getStageById(targetStageId);
+  const task = STATE.tasks.find((t) => t.id === taskId);
+  if (!task || !targetStage) return;
+
+  try {
+    const res = await api(`/api/tasks/${encodeURIComponent(taskId)}/move`, {
+      method: "POST",
+      body: { stage_id: targetStageId, position, reason: "manual_drag" },
+    });
+
+    if (res.bumped_task) {
+      const queueStage = getStageByKind("queue");
+      showToast(
+        `⚡ 已開始「${res.task.title}」計時！原進行中的「${res.bumped_task.title}」已結算耗時並移至「${queueStage ? queueStage.name : "排隊中"}」。`,
+        "warning",
+        4800
+      );
+    } else if (targetStage.kind === "active" && (!prevActive || prevActive.id !== taskId)) {
+      showToast(`⚡ 已開始「${res.task.title}」並自動啟動計時`, "success");
+    } else if (targetStage.kind === "done") {
+      showToast(`✅ 「${res.task.title}」已完成，累計花費 ${formatDuration(res.task.total_active_seconds)}`, "success");
+    }
+
+    await loadBootstrap(true);
+  } catch (err) {
+    showToast(`移動任務失敗：${err.message}`, "error");
+  }
+}
+
+function attachCardDragEvents(el, taskId) {
+  el.setAttribute("draggable", "true");
+  el.dataset.taskId = taskId;
+
+  el.addEventListener("dragstart", (e) => {
+    STATE.draggingTaskId = taskId;
+    el.classList.add("dragging");
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", taskId);
+  });
+
+  el.addEventListener("dragend", () => {
+    STATE.draggingTaskId = null;
+    el.classList.remove("dragging");
+    clearAllDragHighlights();
+  });
+}
+
+function clearAllDragHighlights() {
+  document.querySelectorAll(".drag-over").forEach((el) => el.classList.remove("drag-over"));
+  const overlay = document.getElementById("active-drop-overlay");
+  if (overlay) overlay.classList.add("hidden");
+}
+
+function setupActiveZoneDrop() {
+  const zone = document.getElementById("active-focus-zone");
+  const overlay = document.getElementById("active-drop-overlay");
+  const msgEl = document.getElementById("active-drop-message");
+
+  zone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    zone.classList.add("drag-over");
+
+    const activeTask = getActiveTask();
+    const draggingId = STATE.draggingTaskId;
+    const queueStage = getStageByKind("queue");
+    if (activeTask && draggingId && activeTask.id !== draggingId) {
+      msgEl.textContent = `⚡ 放開切換進行中任務 — 原任務「${activeTask.title}」將自動結算時間並移至「${queueStage ? queueStage.name : "排隊中"}」`;
+    } else {
+      msgEl.textContent = "⚡ 放開將此任務設為「現在進行中」並自動開始計時";
+    }
+    overlay.classList.remove("hidden");
+  });
+
+  zone.addEventListener("dragleave", (e) => {
+    if (!zone.contains(e.relatedTarget)) {
+      zone.classList.remove("drag-over");
+      overlay.classList.add("hidden");
+    }
+  });
+
+  zone.addEventListener("drop", async (e) => {
+    e.preventDefault();
+    clearAllDragHighlights();
+    const taskId = e.dataTransfer.getData("text/plain") || STATE.draggingTaskId;
+    const activeStage = getActiveStage();
+    if (taskId && activeStage) {
+      await moveTaskToStage(taskId, activeStage.id, 0);
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Rendering
+// ---------------------------------------------------------------------------
+
+function renderAll() {
+  renderTopbarActivePill();
+  renderLeftPane();
+  renderActiveFocusZone();
+  renderBoardLanes();
+  renderRightPane();
+}
+
+function renderBoardSelection() {
+  document.querySelectorAll("[data-task-id]").forEach((el) => {
+    el.classList.toggle("selected", el.dataset.taskId === STATE.selectedTaskId);
+  });
+}
+
+function renderTopbarActivePill() {
+  const pill = document.getElementById("mini-active-pill");
+  const titleEl = document.getElementById("mini-active-title");
+  const timerEl = document.getElementById("mini-active-timer");
+  const activeTask = getActiveTask();
+
+  if (!activeTask) {
+    pill.classList.add("hidden");
+    return;
+  }
+  pill.classList.remove("hidden");
+  titleEl.textContent = activeTask.title;
+  const secs = activeTask.active_session
+    ? getLiveSessionSeconds(activeTask.active_session)
+    : activeTask.total_active_seconds;
+  timerEl.textContent = formatDuration(secs);
+  pill.onclick = () => loadTaskDetail(activeTask.id);
+}
+
+function renderLeftPane() {
+  // Stats
+  const activeTask = getActiveTask();
+  let todaySecs = STATE.summary ? STATE.summary.today_active_seconds : 0;
+  if (STATE.summary && STATE.summary.today_sessions) {
+    // Recompute live delta for any running session
+    todaySecs = STATE.summary.today_sessions.reduce((acc, s) => {
+      if (!s.ended_at) return acc + getLiveSessionSeconds(s);
+      return acc + (s.duration_seconds || 0);
+    }, 0);
+  }
+  document.getElementById("stat-today-time").textContent = formatDuration(todaySecs);
+  document.getElementById("stat-total-tasks").textContent = String(STATE.tasks.length);
+
+  // Stage Nav List (supports drop!)
+  const stageList = document.getElementById("stage-nav-list");
+  stageList.innerHTML = "";
+
+  const counts = {};
+  for (const t of STATE.tasks) {
+    counts[t.stage_id] = (counts[t.stage_id] || 0) + 1;
+  }
+
+  for (const st of STATE.stages) {
+    const li = document.createElement("li");
+    li.className = `nav-item ${STATE.filters.stageFocus === st.id ? "active" : ""}`;
+    li.dataset.stageId = st.id;
+    li.innerHTML = `
+      <span class="stage-dot" style="background:${escapeHtml(st.color)}"></span>
+      <span>${escapeHtml(st.icon || "")}</span>
+      <span class="nav-item-name">${escapeHtml(st.name)}</span>
+      <span class="nav-item-actions">
+        <button class="btn-icon stage-edit-btn" title="編輯階段">✎</button>
+      </span>
+      <span class="nav-item-count mono">${counts[st.id] || 0}</span>
+    `;
+
+    li.addEventListener("click", (e) => {
+      if (e.target.closest(".stage-edit-btn")) return;
+      if (st.kind === "active") {
+        if (activeTask) loadTaskDetail(activeTask.id);
+        return;
+      }
+      STATE.filters.stageFocus = STATE.filters.stageFocus === st.id ? null : st.id;
+      renderLeftPane();
+      renderBoardLanes();
+    });
+
+    li.querySelector(".stage-edit-btn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      openStageModal(st);
+    });
+
+    // Drop target on sidebar stage item!
+    li.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      li.classList.add("drag-over");
+    });
+    li.addEventListener("dragleave", () => li.classList.remove("drag-over"));
+    li.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      li.classList.remove("drag-over");
+      const taskId = e.dataTransfer.getData("text/plain") || STATE.draggingTaskId;
+      if (taskId) await moveTaskToStage(taskId, st.id);
+    });
+
+    stageList.appendChild(li);
+  }
+
+  // Dynamic Fields Registry List
+  const fieldList = document.getElementById("field-nav-list");
+  fieldList.innerHTML = "";
+  for (const f of STATE.fields) {
+    const li = document.createElement("li");
+    li.className = "field-item";
+    li.innerHTML = `
+      <span class="field-item-name" title="鍵值: ${escapeHtml(f.field_key)}">${escapeHtml(f.label)}</span>
+      <span class="field-type-badge">${FIELD_TYPE_LABELS[f.field_type] || f.field_type}</span>
+      <button class="btn-icon field-eye-btn" title="${f.show_on_card ? "目前顯示於卡片（點擊隱藏）" : "目前未顯示於卡片（點擊顯示）"}">${f.show_on_card ? "👁" : "︶"}</button>
+      <button class="btn-icon field-edit-btn" title="編輯欄位">✎</button>
+    `;
+
+    li.querySelector(".field-eye-btn").addEventListener("click", async () => {
+      await api(`/api/fields/${encodeURIComponent(f.id)}`, {
+        method: "PATCH",
+        body: { show_on_card: !f.show_on_card },
+      });
+      await loadBootstrap(true);
+    });
+
+    li.querySelector(".field-edit-btn").addEventListener("click", () => openFieldModal(f));
+    fieldList.appendChild(li);
+  }
+
+  // Priority filter UI sync
+  document.querySelectorAll("#priority-filter-bar .filter-chip").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.priority === STATE.filters.priority);
+  });
+  const hasFilter = Boolean(STATE.filters.priority || STATE.filters.stageFocus || STATE.filters.search.trim());
+  document.getElementById("btn-clear-filters").classList.toggle("hidden", !hasFilter);
+}
+
+function renderCustomFieldPills(task) {
+  const cf = task.custom_fields || {};
+  const visibleFields = STATE.fields.filter((f) => f.show_on_card);
+  const pills = [];
+
+  for (const f of visibleFields) {
+    const val = cf[f.field_key];
+    if (val === null || val === undefined || val === "" || (Array.isArray(val) && val.length === 0)) {
+      continue;
+    }
+    if (f.field_type === "checkbox") {
+      if (!val) continue;
+      pills.push(`<span class="pill pill-cf">☑ ${escapeHtml(f.label)}</span>`);
+    } else if (Array.isArray(val)) {
+      for (const item of val.slice(0, 3)) {
+        pills.push(`<span class="pill pill-cf">#${escapeHtml(item)}</span>`);
+      }
+    } else {
+      pills.push(`<span class="pill pill-cf">${escapeHtml(f.label)}: ${escapeHtml(val)}</span>`);
+    }
+  }
+  return pills.join("");
+}
+
+function renderActiveFocusZone() {
+  const activeStage = getActiveStage();
+  const labelEl = document.getElementById("active-stage-label");
+  const metaEl = document.getElementById("active-zone-meta");
+  const slotBody = document.getElementById("active-slot-body");
+
+  if (activeStage) {
+    labelEl.textContent = `${activeStage.icon || "⚡"} ${activeStage.name}`;
+  }
+
+  const activeTask = getActiveTask();
+  if (!activeTask) {
+    metaEl.innerHTML = `<span class="hint-text">目前閒置中</span>`;
+    slotBody.innerHTML = `
+      <div class="active-empty-slot">
+        <strong>將下方任一任務卡片拖曳至此</strong>，即可自動標記開始時間並啟動即時碼表<br />
+        <span style="font-size:11.5px;color:var(--text-muted)">也可點擊卡片右上角「▶」快速開始</span>
+      </div>
+    `;
+    return;
+  }
+
+  const isRunning = Boolean(activeTask.active_session && !activeTask.active_session.ended_at);
+  const sessionSecs = isRunning ? getLiveSessionSeconds(activeTask.active_session) : 0;
+  const totalSecs = getLiveTaskTotalSeconds(activeTask);
+  const prio = PRIORITY_META[activeTask.priority] || PRIORITY_META.medium;
+  const queueStage = getStageByKind("queue");
+  const waitingStage = getStageByKind("waiting");
+  const doneStage = getStageByKind("done");
+
+  metaEl.innerHTML = isRunning
+    ? `<span style="color:var(--success);font-weight:700;font-size:12px;">● 計時中（開始於 ${formatShortDateTime(activeTask.active_session.started_at)}）</span>`
+    : `<span style="color:var(--warning);font-weight:700;font-size:12px;">⏸ 已暫停計時</span>`;
+
+  slotBody.innerHTML = `
+    <div id="active-spotlight-card" class="active-card ${STATE.selectedTaskId === activeTask.id ? "selected" : ""}">
+      <div class="active-card-main">
+        <div class="active-card-top">
+          <span class="pill pill-priority-${activeTask.priority}">${prio.icon} ${prio.label}</span>
+          <div class="active-card-title">${escapeHtml(activeTask.title)}</div>
+        </div>
+        <div class="active-card-meta">
+          <span>🚀 首次開始：${formatShortDateTime(activeTask.actual_start_at) || "剛剛"}</span>
+          ${activeTask.planned_end_at ? `<span>📅 預定結束：${formatShortDateTime(activeTask.planned_end_at)}</span>` : ""}
+        </div>
+        <div class="card-badges">
+          ${renderCustomFieldPills(activeTask)}
+        </div>
+      </div>
+
+      <div class="active-card-timer-box">
+        <div class="timer-readout">
+          <div id="active-session-clock" class="timer-session-val mono ${isRunning ? "" : "paused"}">${formatDuration(sessionSecs)}</div>
+          <div class="timer-total-sub mono">累計總耗時：<strong id="active-total-clock">${formatDuration(totalSecs)}</strong></div>
+        </div>
+        <div class="active-card-actions">
+          <div class="active-card-actions-row">
+            <button id="btn-active-toggle" class="btn btn-sm ${isRunning ? "btn-warning" : "btn-primary"}">${isRunning ? "⏸ 暫停" : "▶ 繼續"}</button>
+            ${doneStage ? `<button id="btn-active-done" class="btn btn-sm btn-success">✓ 完成</button>` : ""}
+          </div>
+          <div class="active-card-actions-row">
+            ${queueStage ? `<button id="btn-active-queue" class="btn btn-sm btn-ghost">📥 排隊</button>` : ""}
+            ${waitingStage ? `<button id="btn-active-waiting" class="btn btn-sm btn-ghost">⏳ 等待</button>` : ""}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const cardEl = document.getElementById("active-spotlight-card");
+  attachCardDragEvents(cardEl, activeTask.id);
+  cardEl.addEventListener("click", (e) => {
+    if (e.target.closest("button")) return;
+    loadTaskDetail(activeTask.id);
+  });
+
+  document.getElementById("btn-active-toggle").addEventListener("click", async () => {
+    const res = await api(`/api/tasks/${encodeURIComponent(activeTask.id)}/toggle-timer`, { method: "POST" });
+    showToast(res.action === "paused" ? "⏸ 已暫停計時並紀錄時段" : "▶ 已恢復計時", "info");
+    await loadBootstrap(true);
+  });
+
+  const doneBtn = document.getElementById("btn-active-done");
+  if (doneBtn && doneStage) {
+    doneBtn.addEventListener("click", () => moveTaskToStage(activeTask.id, doneStage.id));
+  }
+  const qBtn = document.getElementById("btn-active-queue");
+  if (qBtn && queueStage) {
+    qBtn.addEventListener("click", () => moveTaskToStage(activeTask.id, queueStage.id));
+  }
+  const wBtn = document.getElementById("btn-active-waiting");
+  if (wBtn && waitingStage) {
+    wBtn.addEventListener("click", () => moveTaskToStage(activeTask.id, waitingStage.id));
+  }
+}
+
+function renderBoardLanes() {
+  const container = document.getElementById("board-lanes");
+  container.innerHTML = "";
+
+  const filteredTasks = getFilteredTasks();
+  const filterIndicator = document.getElementById("active-filter-indicator");
+  const filterParts = [];
+  if (STATE.filters.search.trim()) filterParts.push(`搜尋「${STATE.filters.search.trim()}」`);
+  if (STATE.filters.priority) filterParts.push(`優先級：${PRIORITY_META[STATE.filters.priority].label}`);
+  if (STATE.filters.stageFocus) {
+    const fs = getStageById(STATE.filters.stageFocus);
+    if (fs) filterParts.push(`僅顯示階段：${fs.name}`);
+  }
+  if (filterParts.length > 0) {
+    filterIndicator.textContent = filterParts.join(" · ");
+    filterIndicator.classList.remove("hidden");
+  } else {
+    filterIndicator.classList.add("hidden");
+  }
+
+  const nonActiveStages = STATE.stages.filter((s) => s.kind !== "active");
+  const stagesToRender = STATE.filters.stageFocus
+    ? nonActiveStages.filter((s) => s.id === STATE.filters.stageFocus)
+    : nonActiveStages;
+
+  const activeStage = getActiveStage();
+
+  for (const st of stagesToRender) {
+    const laneTasks = filteredTasks
+      .filter((t) => t.stage_id === st.id)
+      .sort((a, b) => a.position - b.position);
+
+    const lane = document.createElement("div");
+    lane.className = "lane";
+    lane.dataset.stageId = st.id;
+
+    lane.innerHTML = `
+      <div class="lane-header" style="border-top: 3px solid ${escapeHtml(st.color)}; border-radius: 13px 13px 0 0;">
+        <div class="lane-title-wrap">
+          <span>${escapeHtml(st.icon || "")}</span>
+          <span class="lane-title">${escapeHtml(st.name)}</span>
+          <span class="lane-count mono">${laneTasks.length}</span>
+        </div>
+        <div style="display:flex;gap:2px;">
+          <button class="btn-icon lane-add-btn" title="在此階段新增任務">＋</button>
+          <button class="btn-icon lane-edit-btn" title="編輯階段">⋯</button>
+        </div>
+      </div>
+      <div class="lane-body"></div>
+    `;
+
+    lane.querySelector(".lane-add-btn").addEventListener("click", () => openCreateTaskModal(st.id));
+    lane.querySelector(".lane-edit-btn").addEventListener("click", () => openStageModal(st));
+
+    const body = lane.querySelector(".lane-body");
+
+    if (laneTasks.length === 0) {
+      body.innerHTML = `<div class="lane-empty">拖曳卡片至此或點擊「＋」新增</div>`;
+    } else {
+      for (const task of laneTasks) {
+        const card = document.createElement("div");
+        card.className = `task-card priority-${task.priority} ${STATE.selectedTaskId === task.id ? "selected" : ""}`;
+
+        const prio = PRIORITY_META[task.priority] || PRIORITY_META.medium;
+        const totalSecs = getLiveTaskTotalSeconds(task);
+        const scheduleStr = task.planned_start_at || task.planned_end_at
+          ? `${formatShortDateTime(task.planned_start_at) || "?"} ~ ${formatShortDateTime(task.planned_end_at) || "?"}`
+          : "";
+
+        card.innerHTML = `
+          <div class="card-top-row">
+            <div class="card-title">${escapeHtml(task.title)}</div>
+            ${activeStage ? `<button class="card-quick-start" title="立刻開始進行（自動計時）">▶</button>` : ""}
+          </div>
+          <div class="card-badges">
+            <span class="pill pill-priority-${task.priority}">${prio.icon} ${prio.label}</span>
+            ${totalSecs > 0 ? `<span class="pill pill-time mono">⏱ ${formatDurationCompact(totalSecs)}</span>` : ""}
+            ${scheduleStr ? `<span class="pill pill-schedule">📅 ${escapeHtml(scheduleStr)}</span>` : ""}
+            ${renderCustomFieldPills(task)}
+          </div>
+        `;
+
+        attachCardDragEvents(card, task.id);
+
+        card.addEventListener("click", (e) => {
+          if (e.target.closest(".card-quick-start")) return;
+          loadTaskDetail(task.id);
+        });
+
+        const quickBtn = card.querySelector(".card-quick-start");
+        if (quickBtn && activeStage) {
+          quickBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            moveTaskToStage(task.id, activeStage.id, 0);
+          });
+        }
+
+        // Allow dropping onto another card to insert before it
+        card.addEventListener("dragover", (e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+        });
+        card.addEventListener("drop", async (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          lane.classList.remove("drag-over");
+          const draggedId = e.dataTransfer.getData("text/plain") || STATE.draggingTaskId;
+          if (!draggedId || draggedId === task.id) return;
+          const idx = laneTasks.findIndex((x) => x.id === task.id);
+          const prevPos = idx > 0 ? laneTasks[idx - 1].position : task.position - 100;
+          const newPos = (prevPos + task.position) / 2;
+          await moveTaskToStage(draggedId, st.id, newPos);
+        });
+
+        body.appendChild(card);
+      }
+    }
+
+    // Lane drop handling
+    lane.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      lane.classList.add("drag-over");
+    });
+    lane.addEventListener("dragleave", (e) => {
+      if (!lane.contains(e.relatedTarget)) {
+        lane.classList.remove("drag-over");
+      }
+    });
+    lane.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      lane.classList.remove("drag-over");
+      const draggedId = e.dataTransfer.getData("text/plain") || STATE.draggingTaskId;
+      if (draggedId) {
+        await moveTaskToStage(draggedId, st.id, null);
+      }
+    });
+
+    container.appendChild(lane);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// RIGHT PANE: Today Overview & Task Inspector
+// ---------------------------------------------------------------------------
+
+function renderRightPane() {
+  const emptyEl = document.getElementById("inspector-empty");
+  const contentEl = document.getElementById("inspector-content");
+
+  if (!STATE.selectedTaskId || !STATE.selectedTaskDetail) {
+    contentEl.classList.add("hidden");
+    emptyEl.classList.remove("hidden");
+    renderTodayOverview(emptyEl);
+    return;
+  }
+
+  emptyEl.classList.add("hidden");
+  contentEl.classList.remove("hidden");
+  renderTaskInspector(contentEl, STATE.selectedTaskDetail);
+}
+
+function renderTodayOverview(container) {
+  const summary = STATE.summary || { today_sessions: [], stage_counts: {}, total_tasks: 0, date: "" };
+  const totalTasks = Math.max(1, STATE.tasks.length);
+
+  let todaySecs = 0;
+  for (const s of summary.today_sessions || []) {
+    todaySecs += s.ended_at ? (s.duration_seconds || 0) : getLiveSessionSeconds(s);
+  }
+
+  const stageBarsHtml = STATE.stages.map((st) => {
+    const cnt = STATE.tasks.filter((t) => t.stage_id === st.id).length;
+    const pct = Math.round((cnt / totalTasks) * 100);
+    return `
+      <div class="stage-bar-row">
+        <span style="width:94px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(st.icon || "")} ${escapeHtml(st.name)}</span>
+        <div class="stage-bar-track">
+          <div class="stage-bar-fill" style="width:${pct}%;background:${escapeHtml(st.color)}"></div>
+        </div>
+        <span class="mono" style="width:24px;text-align:right;color:var(--text-secondary)">${cnt}</span>
+      </div>
+    `;
+  }).join("");
+
+  const sessionsHtml = (summary.today_sessions || []).length === 0
+    ? `<div class="hint-text" style="text-align:center;padding:18px 0;">今日尚無計時紀錄，拖曳卡片到「現在進行中」開始吧！</div>`
+    : (summary.today_sessions || []).map((s) => {
+        const isRunning = !s.ended_at;
+        const dur = isRunning ? getLiveSessionSeconds(s) : (s.duration_seconds || 0);
+        return `
+          <div class="session-item ${isRunning ? "running" : ""}" style="cursor:pointer;" data-open-task="${escapeHtml(s.task_id)}">
+            <div class="session-top">
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(s.task_title)}</span>
+              <span class="mono" style="color:${isRunning ? "var(--success)" : "var(--accent)"}">${isRunning ? "● " : ""}${formatDuration(dur)}</span>
+            </div>
+            <div class="session-meta">
+              ${formatShortDateTime(s.started_at)} → ${isRunning ? "進行中" : formatShortDateTime(s.ended_at)}
+              ${s.end_reason ? ` · ${END_REASON_LABELS[s.end_reason] || s.end_reason}` : ""}
+            </div>
+          </div>
+        `;
+      }).join("");
+
+  container.innerHTML = `
+    <div class="inspector-header">
+      <div>
+        <div style="font-size:15.5px;font-weight:700;">📊 今日工作總覽</div>
+        <div class="hint-text">${escapeHtml(summary.date || "")} · 點選任一卡片可檢視與編輯詳情</div>
+      </div>
+    </div>
+
+    <div class="inspector-block">
+      <div class="block-title">今日累積專注時間</div>
+      <div id="overview-today-clock" class="mono" style="font-size:28px;font-weight:800;color:var(--accent);">${formatDuration(todaySecs)}</div>
+      <div class="hint-text">共 ${(summary.today_sessions || []).length} 段專注計時紀錄</div>
+    </div>
+
+    <div class="inspector-block">
+      <div class="block-title">各階段任務分佈</div>
+      <div style="display:flex;flex-direction:column;gap:7px;">${stageBarsHtml}</div>
+    </div>
+
+    <div class="inspector-block">
+      <div class="block-title">今日計時時間軸</div>
+      <div class="timeline-list">${sessionsHtml}</div>
+    </div>
+  `;
+
+  container.querySelectorAll("[data-open-task]").forEach((el) => {
+    el.addEventListener("click", () => loadTaskDetail(el.dataset.openTask));
+  });
+}
+
+function renderTaskInspector(container, task) {
+  const activeStage = getActiveStage();
+  const doneStage = getStageByKind("done");
+  const isActive = activeStage && task.stage_id === activeStage.id;
+  const totalSecs = getLiveTaskTotalSeconds(task);
+
+  const stageOptions = STATE.stages.map(
+    (s) => `<option value="${escapeHtml(s.id)}" ${s.id === task.stage_id ? "selected" : ""}>${escapeHtml(s.icon || "")} ${escapeHtml(s.name)}</option>`
+  ).join("");
+
+  const prioOptions = Object.entries(PRIORITY_META).map(
+    ([k, v]) => `<option value="${k}" ${k === task.priority ? "selected" : ""}>${v.icon} ${v.label}</option>`
+  ).join("");
+
+  // Dynamic Custom Fields HTML
+  const cfHtml = renderInspectorCustomFieldsHtml(task);
+
+  // Sessions or Transitions HTML
+  let historyHtml = "";
+  if (STATE.inspectorTab === "sessions") {
+    const sessions = task.sessions || [];
+    if (sessions.length === 0) {
+      historyHtml = `<div class="hint-text" style="text-align:center;padding:12px;">尚無工作時段紀錄，拖入「現在進行中」即可自動計時。</div>`;
+    } else {
+      historyHtml = sessions.map((s) => {
+        const running = !s.ended_at;
+        const dur = running ? getLiveSessionSeconds(s) : (s.duration_seconds || 0);
+        const reasonText = s.end_reason
+          ? (s.end_reason === "bumped_by_new_task" && s.bumped_by_title
+            ? `被「${s.bumped_by_title}」移至排隊`
+            : (END_REASON_LABELS[s.end_reason] || s.end_reason))
+          : "計時中";
+        return `
+          <div class="session-item ${running ? "running" : ""}">
+            <div class="session-top">
+              <span class="mono">${formatShortDateTime(s.started_at)} → ${running ? "進行中" : formatShortDateTime(s.ended_at)}</span>
+              <span class="mono" style="color:${running ? "var(--success)" : "var(--accent)"}">${formatDuration(dur)}</span>
+            </div>
+            <div class="session-meta">狀態：${escapeHtml(reasonText)}</div>
+            <input class="session-note-input" data-session-note="${escapeHtml(s.id)}" type="text" placeholder="添加此時段備註（按 Enter 儲存）..." value="${escapeHtml(s.note || "")}" />
+          </div>
+        `;
+      }).join("");
+    }
+  } else {
+    const transitions = task.transitions || [];
+    if (transitions.length === 0) {
+      historyHtml = `<div class="hint-text" style="text-align:center;padding:12px;">尚無狀態流轉紀錄</div>`;
+    } else {
+      historyHtml = transitions.map((tr) => `
+        <div class="session-item">
+          <div class="session-top">
+            <span>${escapeHtml(tr.from_stage_name || "建立")} → <strong>${escapeHtml(tr.to_stage_name || tr.to_stage_id)}</strong></span>
+          </div>
+          <div class="session-meta mono">${formatDateTime(tr.transitioned_at)} · ${escapeHtml(tr.reason)}</div>
+        </div>
+      `).join("");
+    }
+  }
+
+  container.innerHTML = `
+    <div class="inspector-header">
+      <span class="hint-text mono">${escapeHtml(task.id)}</span>
+      <div style="display:flex;gap:6px;">
+        <button id="btn-inspector-close" class="btn btn-sm btn-ghost">← 總覽</button>
+        <button id="btn-inspector-delete" class="btn btn-sm btn-danger">🗑 刪除</button>
+      </div>
+    </div>
+
+    <input id="insp-title" class="inspector-title-input" type="text" value="${escapeHtml(task.title)}" placeholder="任務標題" />
+
+    <div class="form-grid-2">
+      <div class="form-group">
+        <label>目前階段</label>
+        <select id="insp-stage">${stageOptions}</select>
+      </div>
+      <div class="form-group">
+        <label>優先級</label>
+        <select id="insp-priority">${prioOptions}</select>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:8px;">
+      ${!isActive && activeStage ? `<button id="btn-insp-start" class="btn btn-primary btn-sm" style="flex:1;">⚡ 設為現在進行中</button>` : ""}
+      ${doneStage && task.stage_id !== doneStage.id ? `<button id="btn-insp-done" class="btn btn-success btn-sm" style="flex:1;">✓ 標記已完成</button>` : ""}
+    </div>
+
+    <!-- Time & Schedule Block -->
+    <div class="inspector-block">
+      <div class="block-title-row">
+        <span class="block-title">⏱ 起訖時間與花費工時</span>
+      </div>
+      <div class="time-summary-row">
+        <div class="time-kpi">
+          <div class="time-kpi-label">累計耗時</div>
+          <div id="insp-total-clock" class="time-kpi-val mono" style="color:var(--accent)">${formatDuration(totalSecs)}</div>
+        </div>
+        <div class="time-kpi">
+          <div class="time-kpi-label">首次開始</div>
+          <div class="time-kpi-val mono">${formatShortDateTime(task.actual_start_at) || "—"}</div>
+        </div>
+        <div class="time-kpi">
+          <div class="time-kpi-label">完成時間</div>
+          <div class="time-kpi-val mono">${formatShortDateTime(task.actual_end_at) || "—"}</div>
+        </div>
+      </div>
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label>預定開始時間</label>
+          <input id="insp-planned-start" type="datetime-local" value="${toDatetimeLocalValue(task.planned_start_at)}" />
+        </div>
+        <div class="form-group">
+          <label>預定結束時間</label>
+          <input id="insp-planned-end" type="datetime-local" value="${toDatetimeLocalValue(task.planned_end_at)}" />
+        </div>
+      </div>
+    </div>
+
+    <!-- Description -->
+    <div class="form-group">
+      <label>任務描述 / 備註</label>
+      <textarea id="insp-desc" placeholder="記錄任務細節、驗收條件或相關筆記...">${escapeHtml(task.description || "")}</textarea>
+    </div>
+
+    <!-- Dynamic Custom Fields Block -->
+    <div class="inspector-block">
+      <div class="block-title-row">
+        <span class="block-title">🧩 動態自定義欄位</span>
+        <button id="btn-insp-new-field" class="btn-mini">＋ 定義新欄位</button>
+      </div>
+      <div id="insp-custom-fields" style="display:flex;flex-direction:column;gap:9px;">
+        ${cfHtml}
+      </div>
+      <div class="adhoc-row" title="直接輸入任意新欄位名稱與值，立即無痛寫入並自動註冊到資料庫">
+        <input id="adhoc-key" type="text" placeholder="新欄位名（如：客戶）" />
+        <input id="adhoc-val" type="text" placeholder="欄位值" />
+        <button id="btn-adhoc-insert" class="btn btn-sm btn-primary" title="無痛新增並寫入">＋插入</button>
+      </div>
+    </div>
+
+    <!-- Work Sessions & Transition Log -->
+    <div class="inspector-block">
+      <div class="tabs">
+        <button class="tab-btn ${STATE.inspectorTab === "sessions" ? "active" : ""}" data-tab="sessions">工時起訖紀錄 (${(task.sessions || []).length})</button>
+        <button class="tab-btn ${STATE.inspectorTab === "transitions" ? "active" : ""}" data-tab="transitions">階段流轉 (${(task.transitions || []).length})</button>
+      </div>
+      <div class="timeline-list">${historyHtml}</div>
+    </div>
+  `;
+
+  bindInspectorEvents(container, task);
+}
+
+function renderInspectorCustomFieldsHtml(task) {
+  const cf = task.custom_fields || {};
+  if (STATE.fields.length === 0) {
+    return `<div class="hint-text">尚未定義自定義欄位，可點擊上方「＋ 定義新欄位」或在下方直接無痛插入！</div>`;
+  }
+
+  return STATE.fields.map((f) => {
+    const val = cf[f.field_key];
+    const keyAttr = escapeHtml(f.field_key);
+
+    if (f.field_type === "checkbox") {
+      return `
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+          <input type="checkbox" data-cf-key="${keyAttr}" data-cf-type="checkbox" ${val ? "checked" : ""} />
+          <span>${escapeHtml(f.label)}</span>
+        </label>
+      `;
+    }
+
+    if (f.field_type === "select") {
+      const opts = [`<option value="">（未選擇）</option>`].concat(
+        (f.options || []).map((o) => `<option value="${escapeHtml(o)}" ${val === o ? "selected" : ""}>${escapeHtml(o)}</option>`)
+      ).join("");
+      return `
+        <div class="form-group">
+          <label>${escapeHtml(f.label)}</label>
+          <select data-cf-key="${keyAttr}" data-cf-type="select">${opts}</select>
+        </div>
+      `;
+    }
+
+    if (f.field_type === "multiselect") {
+      const selectedArr = Array.isArray(val) ? val : [];
+      const allOpts = Array.from(new Set([...(f.options || []), ...selectedArr]));
+      const chips = allOpts.map((o) => {
+        const isSel = selectedArr.includes(o);
+        return `<button type="button" class="multi-chip ${isSel ? "selected" : ""}" data-cf-multi="${keyAttr}" data-opt="${escapeHtml(o)}">${escapeHtml(o)}</button>`;
+      }).join("");
+      return `
+        <div class="form-group">
+          <label>${escapeHtml(f.label)}</label>
+          <div class="multi-chips">${chips}</div>
+          <input type="text" data-cf-multi-add="${keyAttr}" placeholder="輸入新選項按 Enter 添加..." style="margin-top:4px;padding:4px 8px;font-size:12px;" />
+        </div>
+      `;
+    }
+
+    if (f.field_type === "url") {
+      return `
+        <div class="form-group">
+          <label>${escapeHtml(f.label)} ${val ? `<a href="${escapeHtml(val)}" target="_blank" rel="noopener" style="color:var(--accent);margin-left:6px;">↗ 開啟連結</a>` : ""}</label>
+          <input type="url" data-cf-key="${keyAttr}" data-cf-type="url" value="${escapeHtml(val ?? "")}" placeholder="https://..." />
+        </div>
+      `;
+    }
+
+    const inputType = f.field_type === "number"
+      ? "number"
+      : f.field_type === "date"
+        ? "date"
+        : f.field_type === "datetime"
+          ? "datetime-local"
+          : "text";
+
+    const displayVal = f.field_type === "datetime" ? toDatetimeLocalValue(val) : (val ?? "");
+
+    return `
+      <div class="form-group">
+        <label>${escapeHtml(f.label)}</label>
+        <input type="${inputType}" ${f.field_type === "number" ? 'step="any"' : ""} data-cf-key="${keyAttr}" data-cf-type="${f.field_type}" value="${escapeHtml(displayVal)}" />
+      </div>
+    `;
+  }).join("");
+}
+
+function bindInspectorEvents(container, task) {
+  const savePatch = async (patch) => {
+    try {
+      await api(`/api/tasks/${encodeURIComponent(task.id)}`, {
+        method: "PATCH",
+        body: patch,
+      });
+      await loadBootstrap(true);
+    } catch (err) {
+      showToast(`更新失敗：${err.message}`, "error");
+    }
+  };
+
+  container.querySelector("#btn-inspector-close").addEventListener("click", () => {
+    STATE.selectedTaskId = null;
+    STATE.selectedTaskDetail = null;
+    renderBoardSelection();
+    renderRightPane();
+  });
+
+  container.querySelector("#btn-inspector-delete").addEventListener("click", async () => {
+    if (!confirm(`確定要刪除任務「${task.title}」及其所有工時紀錄嗎？`)) return;
+    await api(`/api/tasks/${encodeURIComponent(task.id)}`, { method: "DELETE" });
+    STATE.selectedTaskId = null;
+    STATE.selectedTaskDetail = null;
+    showToast(`已刪除任務「${task.title}」`, "info");
+    await loadBootstrap(false);
+  });
+
+  container.querySelector("#insp-title").addEventListener("change", (e) => {
+    const val = e.target.value.trim();
+    if (val) savePatch({ title: val });
+  });
+
+  container.querySelector("#insp-stage").addEventListener("change", (e) => {
+    moveTaskToStage(task.id, e.target.value);
+  });
+
+  container.querySelector("#insp-priority").addEventListener("change", (e) => {
+    savePatch({ priority: e.target.value });
+  });
+
+  container.querySelector("#insp-planned-start").addEventListener("change", (e) => {
+    savePatch({ planned_start_at: fromDatetimeLocalValue(e.target.value) });
+  });
+
+  container.querySelector("#insp-planned-end").addEventListener("change", (e) => {
+    savePatch({ planned_end_at: fromDatetimeLocalValue(e.target.value) });
+  });
+
+  container.querySelector("#insp-desc").addEventListener("change", (e) => {
+    savePatch({ description: e.target.value });
+  });
+
+  const startBtn = container.querySelector("#btn-insp-start");
+  if (startBtn) {
+    startBtn.addEventListener("click", () => {
+      const activeStage = getActiveStage();
+      if (activeStage) moveTaskToStage(task.id, activeStage.id, 0);
+    });
+  }
+
+  const doneBtn = container.querySelector("#btn-insp-done");
+  if (doneBtn) {
+    doneBtn.addEventListener("click", () => {
+      const doneStage = getStageByKind("done");
+      if (doneStage) moveTaskToStage(task.id, doneStage.id);
+    });
+  }
+
+  container.querySelector("#btn-insp-new-field").addEventListener("click", () => openFieldModal(null));
+
+  // Standard dynamic field inputs
+  container.querySelectorAll("[data-cf-key]").forEach((input) => {
+    input.addEventListener("change", () => {
+      const key = input.dataset.cfKey;
+      const type = input.dataset.cfType;
+      let val;
+      if (type === "checkbox") val = input.checked;
+      else if (type === "number") val = input.value === "" ? null : Number(input.value);
+      else if (type === "datetime") val = fromDatetimeLocalValue(input.value);
+      else val = input.value;
+      savePatch({ custom_fields: { [key]: val } });
+    });
+  });
+
+  // Multiselect toggle chips
+  container.querySelectorAll("[data-cf-multi]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const key = btn.dataset.cfMulti;
+      const opt = btn.dataset.opt;
+      const current = Array.isArray(task.custom_fields?.[key]) ? [...task.custom_fields[key]] : [];
+      const idx = current.indexOf(opt);
+      if (idx >= 0) current.splice(idx, 1);
+      else current.push(opt);
+      savePatch({ custom_fields: { [key]: current } });
+    });
+  });
+
+  // Multiselect add new option
+  container.querySelectorAll("[data-cf-multi-add]").forEach((input) => {
+    input.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      const val = input.value.trim();
+      if (!val) return;
+      const key = input.dataset.cfMultiAdd;
+      const current = Array.isArray(task.custom_fields?.[key]) ? [...task.custom_fields[key]] : [];
+      if (!current.includes(val)) current.push(val);
+      savePatch({ custom_fields: { [key]: current } });
+    });
+  });
+
+  // Painless Ad-hoc dynamic field insert right on task!
+  const doAdhocInsert = async () => {
+    const kEl = container.querySelector("#adhoc-key");
+    const vEl = container.querySelector("#adhoc-val");
+    const k = kEl.value.trim();
+    const rawV = vEl.value.trim();
+    if (!k) {
+      showToast("請輸入新欄位名稱", "warning");
+      return;
+    }
+    let parsedVal = rawV;
+    if (rawV !== "" && !Number.isNaN(Number(rawV))) {
+      parsedVal = Number(rawV);
+    }
+    await savePatch({ custom_fields: { [k]: parsedVal }, auto_register_fields: true });
+    showToast(`✨ 已無痛新增欄位「${k}」並寫入資料庫`, "success");
+  };
+
+  container.querySelector("#btn-adhoc-insert").addEventListener("click", doAdhocInsert);
+  container.querySelector("#adhoc-val").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      doAdhocInsert();
+    }
+  });
+
+  // Tabs
+  container.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      STATE.inspectorTab = btn.dataset.tab;
+      renderRightPane();
+    });
+  });
+
+  // Session note inline edit
+  container.querySelectorAll("[data-session-note]").forEach((input) => {
+    input.addEventListener("keydown", async (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      await api(`/api/sessions/${encodeURIComponent(input.dataset.sessionNote)}`, {
+        method: "PATCH",
+        body: { note: input.value },
+      });
+      showToast("已更新時段備註", "success", 1800);
+      input.blur();
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Modals: Create Task / Stage Manager / Custom Field Manager
+// ---------------------------------------------------------------------------
+
+function openModal(title, bodyHtml) {
+  document.getElementById("modal-title").textContent = title;
+  document.getElementById("modal-body").innerHTML = bodyHtml;
+  document.getElementById("modal-backdrop").classList.remove("hidden");
+}
+
+function closeModal() {
+  document.getElementById("modal-backdrop").classList.add("hidden");
+}
+
+function openCreateTaskModal(defaultStageId = null) {
+  const backlog = getStageByKind("backlog") || STATE.stages[0];
+  const initialStage = defaultStageId || (backlog ? backlog.id : "");
+
+  const stageOpts = STATE.stages.map(
+    (s) => `<option value="${escapeHtml(s.id)}" ${s.id === initialStage ? "selected" : ""}>${escapeHtml(s.icon || "")} ${escapeHtml(s.name)}</option>`
+  ).join("");
+
+  const customFieldsInputs = STATE.fields.map((f) => {
+    const keyAttr = escapeHtml(f.field_key);
+    if (f.field_type === "checkbox") {
+      return `
+        <label style="display:flex;align-items:center;gap:8px;">
+          <input type="checkbox" data-new-cf="${keyAttr}" data-type="checkbox" ${f.default_value ? "checked" : ""} />
+          <span>${escapeHtml(f.label)}</span>
+        </label>
+      `;
+    }
+    if (f.field_type === "select") {
+      const opts = [`<option value="">（未選擇）</option>`].concat(
+        (f.options || []).map((o) => `<option value="${escapeHtml(o)}">${escapeHtml(o)}</option>`)
+      ).join("");
+      return `<div class="form-group"><label>${escapeHtml(f.label)}</label><select data-new-cf="${keyAttr}" data-type="select">${opts}</select></div>`;
+    }
+    if (f.field_type === "multiselect") {
+      return `<div class="form-group"><label>${escapeHtml(f.label)}（逗號分隔）</label><input type="text" data-new-cf="${keyAttr}" data-type="multiselect" placeholder="${escapeHtml((f.options || []).join(", "))}" /></div>`;
+    }
+    const itype = f.field_type === "number" ? "number" : f.field_type === "date" ? "date" : f.field_type === "datetime" ? "datetime-local" : f.field_type === "url" ? "url" : "text";
+    return `<div class="form-group"><label>${escapeHtml(f.label)}</label><input type="${itype}" ${itype === "number" ? 'step="any"' : ""} data-new-cf="${keyAttr}" data-type="${f.field_type}" /></div>`;
+  }).join("");
+
+  openModal("＋ 建立新任務卡片", `
+    <form id="create-task-form" style="display:flex;flex-direction:column;gap:12px;">
+      <div class="form-group">
+        <label>任務標題 *</label>
+        <input id="nt-title" type="text" required placeholder="例如：撰寫 API 規格文件" autofocus />
+      </div>
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label>初始階段</label>
+          <select id="nt-stage">${stageOpts}</select>
+        </div>
+        <div class="form-group">
+          <label>優先級</label>
+          <select id="nt-priority">
+            <option value="urgent">🔴 緊急</option>
+            <option value="high">🟠 高</option>
+            <option value="medium" selected>🔵 中</option>
+            <option value="low">⚪ 低</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label>預定開始時間</label>
+          <input id="nt-start" type="datetime-local" />
+        </div>
+        <div class="form-group">
+          <label>預定結束時間</label>
+          <input id="nt-end" type="datetime-local" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label>任務描述</label>
+        <textarea id="nt-desc" placeholder="補充說明..."></textarea>
+      </div>
+      ${customFieldsInputs ? `<div class="inspector-block"><div class="block-title">動態欄位</div>${customFieldsInputs}</div>` : ""}
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" id="nt-cancel">取消</button>
+        <button type="submit" class="btn btn-primary">建立任務</button>
+      </div>
+    </form>
+  `);
+
+  document.getElementById("nt-cancel").addEventListener("click", closeModal);
+  document.getElementById("nt-title").focus();
+
+  document.getElementById("create-task-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const title = document.getElementById("nt-title").value.trim();
+    if (!title) return;
+
+    const custom_fields = {};
+    document.querySelectorAll("[data-new-cf]").forEach((el) => {
+      const k = el.dataset.newCf;
+      const t = el.dataset.type;
+      if (t === "checkbox") {
+        custom_fields[k] = el.checked;
+      } else if (t === "number") {
+        if (el.value !== "") custom_fields[k] = Number(el.value);
+      } else if (t === "datetime") {
+        if (el.value) custom_fields[k] = fromDatetimeLocalValue(el.value);
+      } else if (t === "multiselect") {
+        if (el.value.trim()) {
+          custom_fields[k] = el.value.split(",").map((s) => s.trim()).filter(Boolean);
+        }
+      } else if (el.value.trim()) {
+        custom_fields[k] = el.value.trim();
+      }
+    });
+
+    try {
+      const res = await api("/api/tasks", {
+        method: "POST",
+        body: {
+          title,
+          stage_id: document.getElementById("nt-stage").value,
+          priority: document.getElementById("nt-priority").value,
+          description: document.getElementById("nt-desc").value,
+          planned_start_at: fromDatetimeLocalValue(document.getElementById("nt-start").value),
+          planned_end_at: fromDatetimeLocalValue(document.getElementById("nt-end").value),
+          custom_fields,
+        },
+      });
+      closeModal();
+      STATE.selectedTaskId = res.task.id;
+      showToast(`已建立任務「${res.task.title}」`, "success");
+      await loadBootstrap(true);
+    } catch (err) {
+      showToast(`建立失敗：${err.message}`, "error");
+    }
+  });
+}
+
+function openStageModal(stage = null) {
+  const isEdit = Boolean(stage);
+  let selectedColor = stage ? stage.color : "#8b5cf6";
+
+  const swatches = COLOR_PRESETS.map(
+    (c) => `<button type="button" class="color-swatch ${c === selectedColor ? "selected" : ""}" style="background:${c}" data-color="${c}"></button>`
+  ).join("");
+
+  openModal(isEdit ? `編輯階段：${stage.name}` : "＋ 新增自定義階段", `
+    <form id="stage-form" style="display:flex;flex-direction:column;gap:12px;">
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label>階段名稱 *</label>
+          <input id="st-name" type="text" required value="${escapeHtml(stage ? stage.name : "")}" placeholder="例如：審核中、測試中" />
+        </div>
+        <div class="form-group">
+          <label>圖示 (Emoji)</label>
+          <input id="st-icon" type="text" value="${escapeHtml(stage ? stage.icon : "📌")}" maxlength="4" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label>階段色標</label>
+        <div class="color-palette">${swatches}</div>
+      </div>
+      ${isEdit && stage.is_system ? `<div class="hint-text">此為系統內建核心階段（可改名改色，無法刪除）。</div>` : ""}
+      <div class="modal-footer" style="justify-content:space-between;">
+        <div>
+          ${isEdit && !stage.is_system ? `<button type="button" id="st-delete" class="btn btn-danger">🗑 刪除此階段</button>` : ""}
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn btn-ghost" id="st-cancel">取消</button>
+          <button type="submit" class="btn btn-primary">${isEdit ? "儲存變更" : "新增階段"}</button>
+        </div>
+      </div>
+    </form>
+  `);
+
+  document.querySelectorAll(".color-swatch").forEach((sw) => {
+    sw.addEventListener("click", () => {
+      selectedColor = sw.dataset.color;
+      document.querySelectorAll(".color-swatch").forEach((x) => x.classList.remove("selected"));
+      sw.classList.add("selected");
+    });
+  });
+
+  document.getElementById("st-cancel").addEventListener("click", closeModal);
+
+  const delBtn = document.getElementById("st-delete");
+  if (delBtn) {
+    delBtn.addEventListener("click", async () => {
+      if (!confirm(`確定刪除階段「${stage.name}」？此階段內的任務將自動移回「待辦」。`)) return;
+      await api(`/api/stages/${encodeURIComponent(stage.id)}`, { method: "DELETE" });
+      closeModal();
+      showToast(`已刪除階段「${stage.name}」`, "info");
+      await loadBootstrap(true);
+    });
+  }
+
+  document.getElementById("stage-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = {
+      name: document.getElementById("st-name").value.trim(),
+      icon: document.getElementById("st-icon").value.trim() || "📌",
+      color: selectedColor,
+    };
+    try {
+      if (isEdit) {
+        await api(`/api/stages/${encodeURIComponent(stage.id)}`, { method: "PATCH", body: payload });
+        showToast(`已更新階段「${payload.name}」`, "success");
+      } else {
+        await api("/api/stages", { method: "POST", body: payload });
+        showToast(`已新增自定義階段「${payload.name}」`, "success");
+      }
+      closeModal();
+      await loadBootstrap(true);
+    } catch (err) {
+      showToast(`操作失敗：${err.message}`, "error");
+    }
+  });
+}
+
+function openFieldModal(field = null) {
+  const isEdit = Boolean(field);
+  const typeOpts = Object.entries(FIELD_TYPE_LABELS).map(
+    ([k, v]) => `<option value="${k}" ${field && field.field_type === k ? "selected" : ""}>${v} (${k})</option>`
+  ).join("");
+
+  openModal(isEdit ? `編輯動態欄位：${field.label}` : "＋ 新增動態資料庫欄位", `
+    <form id="field-form" style="display:flex;flex-direction:column;gap:12px;">
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label>欄位顯示名稱 *</label>
+          <input id="cf-label" type="text" required value="${escapeHtml(field ? field.label : "")}" placeholder="例如：客戶名稱、工單編號" />
+        </div>
+        <div class="form-group">
+          <label>資料型別</label>
+          <select id="cf-type">${typeOpts}</select>
+        </div>
+      </div>
+      ${!isEdit ? `
+      <div class="form-group">
+        <label>資料庫鍵名 field_key（可留空自動產生）</label>
+        <input id="cf-key" type="text" placeholder="例如：client_name" />
+      </div>` : `<div class="hint-text mono">field_key: ${escapeHtml(field.field_key)}</div>`}
+      <div class="form-group" id="cf-options-wrap">
+        <label>選項列表（單選/多選用，以逗號分隔）</label>
+        <input id="cf-options" type="text" value="${escapeHtml(field && field.options ? field.options.join(", ") : "")}" placeholder="例如：前端, 後端, 測試" />
+      </div>
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+        <input id="cf-show-card" type="checkbox" ${!field || field.show_on_card ? "checked" : ""} />
+        <span>在任務卡片上顯示此欄位標籤</span>
+      </label>
+      <div class="modal-footer" style="justify-content:space-between;">
+        <div>
+          ${isEdit ? `<button type="button" id="cf-delete" class="btn btn-danger">🗑 刪除欄位</button>` : ""}
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn btn-ghost" id="cf-cancel">取消</button>
+          <button type="submit" class="btn btn-primary">${isEdit ? "儲存欄位" : "立即新增至資料庫"}</button>
+        </div>
+      </div>
+    </form>
+  `);
+
+  const typeSel = document.getElementById("cf-type");
+  const optWrap = document.getElementById("cf-options-wrap");
+  const syncOptVis = () => {
+    const show = typeSel.value === "select" || typeSel.value === "multiselect";
+    optWrap.classList.toggle("hidden", !show);
+  };
+  typeSel.addEventListener("change", syncOptVis);
+  syncOptVis();
+
+  document.getElementById("cf-cancel").addEventListener("click", closeModal);
+
+  const delBtn = document.getElementById("cf-delete");
+  if (delBtn) {
+    delBtn.addEventListener("click", async () => {
+      if (!confirm(`確定刪除動態欄位「${field.label}」？（既有任務 JSON 歷史資料仍會保留）`)) return;
+      await api(`/api/fields/${encodeURIComponent(field.id)}`, { method: "DELETE" });
+      closeModal();
+      showToast(`已移除欄位「${field.label}」`, "info");
+      await loadBootstrap(true);
+    });
+  }
+
+  document.getElementById("field-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const optionsRaw = document.getElementById("cf-options").value;
+    const options = optionsRaw.split(",").map((s) => s.trim()).filter(Boolean);
+    const payload = {
+      label: document.getElementById("cf-label").value.trim(),
+      field_type: typeSel.value,
+      options,
+      show_on_card: document.getElementById("cf-show-card").checked,
+    };
+    if (!isEdit) {
+      const k = document.getElementById("cf-key").value.trim();
+      if (k) payload.field_key = k;
+    }
+
+    try {
+      if (isEdit) {
+        await api(`/api/fields/${encodeURIComponent(field.id)}`, { method: "PATCH", body: payload });
+        showToast(`已更新欄位「${payload.label}」`, "success");
+      } else {
+        await api("/api/fields", { method: "POST", body: payload });
+        showToast(`✨ 已新增動態欄位「${payload.label}」，所有卡片立即可用！`, "success");
+      }
+      closeModal();
+      await loadBootstrap(true);
+    } catch (err) {
+      showToast(`操作失敗：${err.message}`, "error");
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Live 1-Second Clock Tick
+// ---------------------------------------------------------------------------
+
+function tickLiveClocks() {
+  const activeTask = getActiveTask();
+  if (!activeTask || !activeTask.active_session || activeTask.active_session.ended_at) {
+    return;
+  }
+
+  const sessSecs = getLiveSessionSeconds(activeTask.active_session);
+  const totalSecs = getLiveTaskTotalSeconds(activeTask);
+
+  const sClock = document.getElementById("active-session-clock");
+  if (sClock) sClock.textContent = formatDuration(sessSecs);
+
+  const tClock = document.getElementById("active-total-clock");
+  if (tClock) tClock.textContent = formatDuration(totalSecs);
+
+  const miniTimer = document.getElementById("mini-active-timer");
+  if (miniTimer) miniTimer.textContent = formatDuration(sessSecs);
+
+  if (STATE.selectedTaskId === activeTask.id) {
+    const inspClock = document.getElementById("insp-total-clock");
+    if (inspClock) inspClock.textContent = formatDuration(totalSecs);
+  }
+
+  if (STATE.summary && STATE.summary.today_sessions) {
+    const todaySecs = STATE.summary.today_sessions.reduce((acc, s) => {
+      if (!s.ended_at) return acc + getLiveSessionSeconds(s);
+      return acc + (s.duration_seconds || 0);
+    }, 0);
+    const statEl = document.getElementById("stat-today-time");
+    if (statEl) statEl.textContent = formatDuration(todaySecs);
+    const ovEl = document.getElementById("overview-today-clock");
+    if (ovEl) ovEl.textContent = formatDuration(todaySecs);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Resizable 3-Pane Splitters
+// ---------------------------------------------------------------------------
+
+function setupSplitters() {
+  document.querySelectorAll(".splitter").forEach((splitter) => {
+    const side = splitter.dataset.splitter;
+    splitter.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      splitter.classList.add("dragging");
+      const startX = e.clientX;
+      const root = document.documentElement;
+      const pane = document.getElementById(side === "left" ? "left-pane" : "right-pane");
+      const startWidth = pane.getBoundingClientRect().width;
+
+      const onMove = (ev) => {
+        const dx = ev.clientX - startX;
+        const nextW = side === "left"
+          ? Math.min(420, Math.max(210, startWidth + dx))
+          : Math.min(580, Math.max(290, startWidth - dx));
+        root.style.setProperty(side === "left" ? "--left-width" : "--right-width", `${nextW}px`);
+      };
+
+      const onUp = () => {
+        splitter.classList.remove("dragging");
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+      };
+
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Theme & Desktop Lifecycle Heartbeat
+// ---------------------------------------------------------------------------
+
+function applyTheme(theme, persist = true) {
+  STATE.theme = theme === "light" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", STATE.theme);
+  const btn = document.getElementById("btn-theme");
+  if (btn) btn.textContent = STATE.theme === "dark" ? "☀️" : "🌙";
+  if (persist) {
+    api("/api/settings", { method: "POST", body: { key: "theme", value: STATE.theme } }).catch(() => {});
+  }
+}
+
+function setupHeartbeat() {
+  const beat = () => fetch("/api/heartbeat", { method: "POST" }).catch(() => {});
+  beat();
+  setInterval(beat, 3000);
+
+  window.addEventListener("beforeunload", () => {
+    try {
+      navigator.sendBeacon("/api/shutdown", "{}");
+    } catch (_) {
+      // ignore
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Global UI Wiring & Init
+// ---------------------------------------------------------------------------
+
+function wireGlobalEvents() {
+  document.getElementById("btn-new-task").addEventListener("click", () => openCreateTaskModal());
+  document.getElementById("btn-add-stage").addEventListener("click", () => openStageModal(null));
+  document.getElementById("btn-board-add-stage").addEventListener("click", () => openStageModal(null));
+  document.getElementById("btn-add-field").addEventListener("click", () => openFieldModal(null));
+  document.getElementById("btn-theme").addEventListener("click", () => {
+    applyTheme(STATE.theme === "dark" ? "light" : "dark", true);
+  });
+
+  document.getElementById("btn-today-overview").addEventListener("click", () => {
+    STATE.selectedTaskId = null;
+    STATE.selectedTaskDetail = null;
+    renderBoardSelection();
+    renderRightPane();
+  });
+
+  // Search
+  const searchEl = document.getElementById("global-search");
+  searchEl.addEventListener("input", () => {
+    STATE.filters.search = searchEl.value;
+    renderLeftPane();
+    renderBoardLanes();
+  });
+
+  // Priority filters
+  document.querySelectorAll("#priority-filter-bar .filter-chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const p = btn.dataset.priority;
+      STATE.filters.priority = STATE.filters.priority === p ? null : p;
+      renderLeftPane();
+      renderBoardLanes();
+    });
+  });
+
+  document.getElementById("btn-clear-filters").addEventListener("click", () => {
+    STATE.filters = { search: "", priority: null, stageFocus: null };
+    searchEl.value = "";
+    renderLeftPane();
+    renderBoardLanes();
+  });
+
+  // Export menu
+  const expBtn = document.getElementById("btn-export-menu");
+  const expMenu = document.getElementById("export-menu");
+  expBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    expMenu.classList.toggle("hidden");
+  });
+  document.addEventListener("click", () => expMenu.classList.add("hidden"));
+
+  document.getElementById("btn-show-db-info").addEventListener("click", () => {
+    const dbPath = STATE.summary?.db_path || "data/work_tracker.db";
+    openModal("🗄 SQLite 資料庫資訊", `
+      <div class="form-group">
+        <label>目前資料庫檔案位置（可攜式 SQLite）</label>
+        <input type="text" readonly value="${escapeHtml(dbPath)}" onclick="this.select()" />
+      </div>
+      <div class="hint-text">
+        本應用程式採用 SQLite WAL + JSON1 混合架構：<br/>
+        • 核心欄位（階段、起訖時間、工時段）以關聯表嚴格保護完整性<br/>
+        • 動態欄位存於 <code>tasks.custom_fields</code> 並由 <code>custom_field_definitions</code> 自動註冊，新增欄位零鎖表、無痛 Insert！
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" onclick="document.getElementById('modal-backdrop').classList.add('hidden')">了解</button>
+      </div>
+    `);
+  });
+
+  // Modal close
+  document.getElementById("modal-close").addEventListener("click", closeModal);
+  document.getElementById("modal-backdrop").addEventListener("click", (e) => {
+    if (e.target.id === "modal-backdrop") closeModal();
+  });
+
+  // Keyboard shortcuts
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      closeModal();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      searchEl.focus();
+      searchEl.select();
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
+      e.preventDefault();
+      openCreateTaskModal();
+    }
+  });
+}
+
+async function boot() {
+  wireGlobalEvents();
+  setupActiveZoneDrop();
+  setupSplitters();
+  setupHeartbeat();
+
+  try {
+    await loadBootstrap(false);
+  } catch (err) {
+    showToast(`無法連線至本機服務：${err.message}`, "error", 6000);
+  }
+
+  setInterval(tickLiveClocks, 1000);
+}
+
+document.addEventListener("DOMContentLoaded", boot);
+
+
+
+// --- Standalone Offline Adapter ---
+if (window.__WPT_STANDALONE__) {
+  // Override api() to execute directly against the client-side IndexedDB engine
+  api = async function standaloneApi(path, options = {}) {
+    return window.__WPT_STANDALONE__.api(path, options);
+  };
+
+  // Disable server heartbeat / shutdown beacon in pure-browser offline mode
+  setupHeartbeat = function noopHeartbeat() {};
+
+  // Enhance export menu with client-side CSV/JSON download, JSON restore, and optional local file sync
+  const _origWire = wireGlobalEvents;
+  wireGlobalEvents = function standaloneWireGlobalEvents() {
+    _origWire();
+    const menu = document.getElementById("export-menu");
+    if (!menu) return;
+
+    const csvLink = menu.querySelector('a[href="/api/export/csv"]');
+    if (csvLink) {
+      csvLink.addEventListener("click", async (e) => {
+        e.preventDefault();
+        await window.__WPT_STANDALONE__.downloadCsv();
+        showToast("📊 已匯出 Excel CSV（含所有動態欄位）", "success");
+      });
+    }
+
+    const jsonLink = menu.querySelector('a[href="/api/export/json"]');
+    if (jsonLink) {
+      jsonLink.addEventListener("click", async (e) => {
+        e.preventDefault();
+        await window.__WPT_STANDALONE__.downloadJson();
+        showToast("💾 已匯出完整 JSON 備份", "success");
+      });
+    }
+
+    // Add Import JSON Backup button
+    const importBtn = document.createElement("button");
+    importBtn.type = "button";
+    importBtn.textContent = "📂 匯入 JSON 備份還原";
+    const fileInput = document.createElement("input");
+    fileInput.type = "file";
+    fileInput.accept = ".json,application/json";
+    fileInput.style.display = "none";
+    document.body.appendChild(fileInput);
+
+    importBtn.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", async () => {
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const res = await window.__WPT_STANDALONE__.importJsonText(text);
+        showToast(`✅ 已匯入備份（${res.tasks} 筆任務、${res.fields} 個動態欄位）`, "success");
+        await loadBootstrap(false);
+      } catch (err) {
+        showToast(`匯入失敗：${err.message}`, "error", 5000);
+      } finally {
+        fileInput.value = "";
+      }
+    });
+
+    // Add Bind Local Disk File button (File System Access API when supported)
+    const syncBtn = document.createElement("button");
+    syncBtn.type = "button";
+    syncBtn.textContent = "🔗 綁定本機 JSON 自動存檔";
+    syncBtn.addEventListener("click", async () => {
+      try {
+        const name = await window.__WPT_STANDALONE__.linkLocalFile();
+        showToast(`🔗 已綁定本機檔「${name}」，後續變更會自動同步寫入！`, "success", 4500);
+        await loadBootstrap(true);
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+        showToast(err.message || "無法綁定本機檔案", "warning", 5500);
+      }
+    });
+
+    const dbInfoBtn = document.getElementById("btn-show-db-info");
+    if (dbInfoBtn) {
+      menu.insertBefore(importBtn, dbInfoBtn);
+      menu.insertBefore(syncBtn, dbInfoBtn);
+    } else {
+      menu.appendChild(importBtn);
+      menu.appendChild(syncBtn);
+    }
+
+    // Add subtle offline badge to subtitle & update storage hint
+    const sub = document.querySelector(".brand-sub");
+    if (sub) {
+      sub.textContent = "工作進度追蹤器 · 單檔純離線版（免安裝）";
+    }
+    document.querySelectorAll(".hint-text").forEach((el) => {
+      if (el.textContent.includes("SQLite")) {
+        el.textContent = "隨時新增欄位，自動持久化儲存於本機";
+      }
+    });
+  };
+}
+
+  </script>
+</body>
+</html>

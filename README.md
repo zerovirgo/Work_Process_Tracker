@@ -38,9 +38,28 @@ app_settings              應用程式設定
 - 所有動態擴充欄位統一存於 `tasks.custom_fields`（JSON 物件），並以 `custom_field_definitions` 管理顯示名稱、型別與 UI 元件。
 - 新增欄位只需寫入一筆欄位定義（或直接於新增任務時帶入新欄位自動註冊），完全不需要 `ALTER TABLE` 或遷移舊資料；同時仍可使用 SQLite 原生 `json_extract(custom_fields, '$."key"')` 進行高效 SQL 查詢與篩選。
 
-## 本機執行與自行編譯（純 Source Code + `uv` 方案）
+## 本機執行與自行編譯（純 Source Code 方案）
 
-本專案倉庫為 **100% 純文字原始碼**（不含任何 `.exe` 或 `.ico` 二進位檔；應用程式圖示亦由 `build_exe.py` 於編譯時以程式碼自動繪製）。
+本專案倉庫為 **100% 純文字原始碼**（不含任何 `.exe` 或 `.ico` 二進位檔），提供 **兩種免安裝使用路線**：
+
+---
+
+### ⭐ 路線 1：單一純 HTML 零安裝離線版（完全不需 Python / Node / uv / 編譯！）
+
+最適合無法安裝開發環境、或限制執行外部 `.exe` 的電腦（Windows 11 / Windows 10 / macOS / Linux 皆可直接開啟）：
+
+1. 取得 [standalone/WorkProcessTracker.html](standalone/WorkProcessTracker.html)（單一檔案，約 144 KB，100% 離線無外部相依）。
+2. **直接雙擊 `standalone/WorkProcessTracker.html`** 用 Edge / Chrome 開啟即可使用！
+   - 若想在 Windows 以無分頁列的**獨立桌面視窗**開啟，直接雙擊 [standalone/啟動桌面視窗.bat](standalone/啟動桌面視窗.bat)。
+3. **資料儲存與動態欄位機制**：
+   - 所有任務、自定義階段、動態欄位與工時起訖紀錄自動持久化儲存於瀏覽器本機資料庫（`file://` 直開使用 `localStorage`，本機/網頁伺服器使用 `IndexedDB`，支援任意動態加欄位與無痛寫入）。
+   - 右上角「⬇ 匯出」選單支援：**📊 匯出 Excel CSV（含所有動態欄位）**、**💾 匯出 JSON 備份**、**📂 匯入 JSON 還原**（與 Python SQLite 版備份格式完全互通！）以及 **🔗 綁定本機 JSON 自動存檔**（支援 File System Access API 之瀏覽器）。
+
+> 若開發時修改了 `app/static/`，執行 `python build_standalone_html.py` 即可重新產出單檔版。
+
+---
+
+### 路線 2：SQLite 桌面版（使用 `uv` 執行或一鍵編譯單一 `.exe`）
 
 使用 [`uv`](https://docs.astral.sh/uv/) 可自動管理 Python 3.12 與獨立建置環境，**免手動建 venv、免手動 pip install**，在 Windows 11 / Windows 10 上一行指令即可執行或編譯出單一 `.exe`！
 
