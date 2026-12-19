@@ -1353,6 +1353,139 @@ textarea {
   to { opacity: 1; transform: translateY(0); }
 }
 
+/* Sub-tasks inside cards & inspector */
+.card-subtasks {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.subtask-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.subtask-row:hover {
+  border-color: var(--border-strong);
+}
+
+.subtask-row.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--accent-soft);
+}
+
+.subtask-row.is-done .subtask-title {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+.subtask-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.subtask-title {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.subtask-stage-select {
+  font-size: 11px;
+  padding: 2px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  max-width: 102px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.pill-subtask-toggle {
+  cursor: pointer;
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.3);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.pill-subtask-toggle:hover {
+  background: rgba(16, 185, 129, 0.22);
+}
+
+.card-add-sub-btn {
+  opacity: 0;
+  background: rgba(16, 185, 129, 0.14);
+  color: #10b981;
+  border: none;
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: opacity 0.12s;
+}
+
+.task-card:hover .card-add-sub-btn,
+.active-card:hover .card-add-sub-btn {
+  opacity: 1;
+}
+
+.card-add-sub-btn:hover {
+  background: #10b981;
+  color: #fff;
+}
+
+.subtask-progress-track {
+  height: 6px;
+  background: var(--bg-input);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.subtask-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #3b82f6, #10b981);
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+
+.parent-breadcrumb {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  border: 1px solid rgba(59, 130, 246, 0.32);
+  font-size: 12px;
+}
+
+.subtask-add-inline {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 6px;
+}
+
 /* Scrollbar Styling */
 ::-webkit-scrollbar {
   width: 7px;
@@ -1547,7 +1680,7 @@ textarea {
     "text", "number", "date", "datetime", "select", "multiselect", "checkbox", "url",
   ]);
   const CORE_TASK_KEYS = new Set([
-    "id", "title", "description", "stage_id", "priority", "position",
+    "id", "title", "description", "stage_id", "parent_task_id", "priority", "position",
     "planned_start_at", "planned_end_at", "actual_start_at", "actual_end_at",
     "total_active_seconds", "custom_fields", "created_at", "updated_at",
     "archived", "auto_register_fields",
@@ -1629,7 +1762,7 @@ textarea {
   function createDefaultStore() {
     const ts = nowIso();
     return {
-      version: 1,
+      version: 2,
       stages: [
         { id: "in_progress", name: "現在進行中", kind: "active", color: "#3b82f6", icon: "⚡", position: 0, is_system: true, wip_limit: 1, created_at: ts },
         { id: "queued", name: "排隊中", kind: "queue", color: "#f59e0b", icon: "📥", position: 1, is_system: true, wip_limit: null, created_at: ts },
@@ -1752,10 +1885,14 @@ textarea {
 
     async _init() {
       this.store = await loadSnapshot();
-      // Normalize missing arrays if older backup imported
+      // Automatic zero-touch migration from v1 snapshots -> v2 (parent_task_id)
+      this.store.version = 2;
       this.store.stages = this.store.stages || [];
       this.store.fields = this.store.fields || [];
-      this.store.tasks = this.store.tasks || [];
+      this.store.tasks = (this.store.tasks || []).map((t) => ({
+        ...t,
+        parent_task_id: t.parent_task_id ?? null,
+      }));
       this.store.time_sessions = this.store.time_sessions || [];
       this.store.stage_transitions = this.store.stage_transitions || [];
       this.store.settings = this.store.settings || { theme: "dark" };
@@ -1804,7 +1941,7 @@ textarea {
           ? data.fields
           : [];
       this.store = {
-        version: 1,
+        version: 2,
         stages: data.stages,
         fields: importedFields,
         tasks: data.tasks.map((t) => ({
@@ -1812,6 +1949,7 @@ textarea {
           title: t.title,
           description: t.description || "",
           stage_id: t.stage_id,
+          parent_task_id: t.parent_task_id || null,
           priority: t.priority || "medium",
           position: Number(t.position || 0),
           planned_start_at: t.planned_start_at || null,
@@ -1866,6 +2004,7 @@ textarea {
       const curElapsed = openSess ? elapsedSeconds(openSess.started_at, nowIso()) : 0;
       const out = {
         ...raw,
+        parent_task_id: raw.parent_task_id ?? null,
         custom_fields: mergedCf,
         active_session: openSess ? { ...openSess } : null,
         effective_active_seconds: (raw.total_active_seconds || 0) + curElapsed,
@@ -1888,6 +2027,12 @@ textarea {
             from_stage_name: tr.from_stage_id ? stageNameMap[tr.from_stage_id] || null : null,
             to_stage_name: stageNameMap[tr.to_stage_id] || tr.to_stage_id,
           }));
+        out.subtasks = this.store.tasks
+          .filter((t) => t.parent_task_id === raw.id && !t.archived)
+          .sort((a, b) => a.position - b.position)
+          .map((st) => this._hydrateTask(st, false));
+        const pTask = raw.parent_task_id ? this.store.tasks.find((t) => t.id === raw.parent_task_id) : null;
+        out.parent_task = pTask ? { id: pTask.id, title: pTask.title, stage_id: pTask.stage_id } : null;
       }
       return out;
     }
@@ -1951,11 +2096,11 @@ textarea {
       const activeStage = this._stageByKind("active");
       const queueStage = this._stageByKind("queue");
       const activeTasks = this.store.tasks.filter(
-        (t) => t.stage_id === activeStage.id && t.id !== incomingTaskId && !t.archived
+        (t) => t.stage_id === activeStage.id && !t.parent_task_id && t.id !== incomingTaskId && !t.archived
       );
       if (activeTasks.length === 0) return null;
 
-      const qTasks = this.store.tasks.filter((t) => t.stage_id === queueStage.id && !t.archived);
+      const qTasks = this.store.tasks.filter((t) => t.stage_id === queueStage.id && !t.parent_task_id && !t.archived);
       let nextPos = qTasks.reduce((m, t) => Math.min(m, t.position), 100) - 10;
       let firstBumped = null;
 
@@ -1998,9 +2143,14 @@ textarea {
       const prefix = todayPrefix();
       const tsNow = nowIso();
       const stageCounts = {};
+      let totalSubtasks = 0;
       for (const t of this.store.tasks) {
         if (!t.archived) {
-          stageCounts[t.stage_id] = (stageCounts[t.stage_id] || 0) + 1;
+          if (t.parent_task_id) {
+            totalSubtasks += 1;
+          } else {
+            stageCounts[t.stage_id] = (stageCounts[t.stage_id] || 0) + 1;
+          }
         }
       }
       const taskMap = Object.fromEntries(this.store.tasks.map((t) => [t.id, t]));
@@ -2029,10 +2179,12 @@ textarea {
         today_active_seconds: todaySecs,
         stage_counts: stageCounts,
         total_tasks: Object.values(stageCounts).reduce((a, b) => a + b, 0),
+        total_subtasks: totalSubtasks,
         today_sessions: todaySessions,
         theme: this.store.settings?.theme || "dark",
         db_path: dbLabel,
         stages_count: this.store.stages.length,
+        schema_version: 2,
       };
     }
 
@@ -2040,6 +2192,7 @@ textarea {
       const stageMap = Object.fromEntries(this.store.stages.map((s) => [s.id, s.name]));
       const fields = this.listFields();
       const tasks = this.store.tasks.map((t) => this._hydrateTask(t, false));
+      const taskTitleMap = Object.fromEntries(tasks.map((t) => [t.id, t.title]));
       const knownKeys = fields.map((f) => f.field_key);
       const extraKeys = [];
       for (const t of tasks) {
@@ -2057,7 +2210,7 @@ textarea {
       };
 
       const headers = [
-        "任務ID", "標題", "階段", "優先級", "描述",
+        "任務ID", "類型", "母任務ID", "母任務標題", "標題", "階段", "優先級", "描述",
         "預定開始", "預定結束", "實際開始", "實際完成",
         "累計耗時(秒)", "累計耗時(格式化)", "建立時間", "更新時間",
         ...allCfKeys.map((k) => labelMap[k] || k),
@@ -2070,8 +2223,10 @@ textarea {
         const m = Math.floor((secs % 3600) / 60);
         const s = secs % 60;
         const fmt = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+        const pid = t.parent_task_id || "";
         const cols = [
-          t.id, t.title, stageMap[t.stage_id] || t.stage_id, t.priority, t.description,
+          t.id, pid ? "子任務" : "母任務", pid, pid ? (taskTitleMap[pid] || "") : "",
+          t.title, stageMap[t.stage_id] || t.stage_id, t.priority, t.description,
           t.planned_start_at || "", t.planned_end_at || "", t.actual_start_at || "", t.actual_end_at || "",
           secs, fmt, t.created_at, t.updated_at,
         ];
@@ -2252,6 +2407,14 @@ textarea {
         if (!VALID_PRIORITIES.has(priority)) throw new Error(`無效優先級: ${priority}`);
         const targetStage = body.stage_id ? this._stageById(body.stage_id) : this._stageByKind("backlog");
 
+        let resolvedParentId = null;
+        if (body.parent_task_id) {
+          const p = this.store.tasks.find((t) => t.id === body.parent_task_id);
+          if (!p) throw new Error(`找不到母任務: ${body.parent_task_id}`);
+          resolvedParentId = p.parent_task_id || p.id;
+        }
+        const isSubtask = Boolean(resolvedParentId);
+
         const incomingCf = { ...(body.custom_fields || {}) };
         for (const [k, v] of Object.entries(body)) {
           if (!CORE_TASK_KEYS.has(k)) incomingCf[k] = v;
@@ -2261,17 +2424,20 @@ textarea {
         const ts = nowIso();
         const taskId = uid("task");
         let bumped = null;
-        if (targetStage.kind === "active") {
+        if (targetStage.kind === "active" && !isSubtask) {
           bumped = this._bumpExistingActiveTasks(taskId, ts);
         }
-        const stageTasks = this.store.tasks.filter((t) => t.stage_id === targetStage.id && !t.archived);
-        const maxPos = stageTasks.reduce((m, t) => Math.max(m, t.position || 0), 0);
+        const peerTasks = isSubtask
+          ? this.store.tasks.filter((t) => t.parent_task_id === resolvedParentId && !t.archived)
+          : this.store.tasks.filter((t) => t.stage_id === targetStage.id && !t.parent_task_id && !t.archived);
+        const maxPos = peerTasks.reduce((m, t) => Math.max(m, t.position || 0), 0);
 
         const task = {
           id: taskId,
           title,
           description: String(body.description || ""),
           stage_id: targetStage.id,
+          parent_task_id: resolvedParentId,
           priority,
           position: body.position !== undefined ? Number(body.position) : maxPos + 100,
           planned_start_at: body.planned_start_at || null,
@@ -2294,7 +2460,7 @@ textarea {
           reason: "created",
           meta: {},
         });
-        if (targetStage.kind === "active") {
+        if (targetStage.kind === "active" && !isSubtask) {
           this.store.time_sessions.push({
             id: uid("sess"),
             task_id: taskId,
@@ -2328,6 +2494,17 @@ textarea {
           }
           if (body.description !== undefined) task.description = String(body.description);
           if (body.priority !== undefined) task.priority = body.priority;
+          if (Object.prototype.hasOwnProperty.call(body, "parent_task_id")) {
+            const reqP = body.parent_task_id || null;
+            if (reqP === tid) throw new Error("任務不可設為自己的母任務");
+            if (reqP) {
+              const p = this.store.tasks.find((t) => t.id === reqP);
+              if (!p) throw new Error(`找不到母任務: ${reqP}`);
+              task.parent_task_id = p.parent_task_id || p.id;
+            } else {
+              task.parent_task_id = null;
+            }
+          }
           if (Object.prototype.hasOwnProperty.call(body, "planned_start_at")) task.planned_start_at = body.planned_start_at || null;
           if (Object.prototype.hasOwnProperty.call(body, "planned_end_at")) task.planned_end_at = body.planned_end_at || null;
 
@@ -2344,15 +2521,19 @@ textarea {
           return { task: this._hydrateTask(task, true), fields: this.listFields() };
         }
         if (method === "DELETE") {
-          this.store.tasks = this.store.tasks.filter((t) => t.id !== tid);
-          this.store.time_sessions = this.store.time_sessions.filter((s) => s.task_id !== tid);
-          this.store.stage_transitions = this.store.stage_transitions.filter((tr) => tr.task_id !== tid);
+          const toDelete = new Set([tid]);
+          for (const t of this.store.tasks) {
+            if (t.parent_task_id === tid) toDelete.add(t.id);
+          }
+          this.store.tasks = this.store.tasks.filter((t) => !toDelete.has(t.id));
+          this.store.time_sessions = this.store.time_sessions.filter((s) => !toDelete.has(s.task_id));
+          this.store.stage_transitions = this.store.stage_transitions.filter((tr) => !toDelete.has(tr.task_id));
           await this.persist();
-          return { deleted_task_id: tid, title: task.title };
+          return { deleted_task_id: tid, title: task.title, deleted_subtasks: toDelete.size - 1 };
         }
       }
 
-      // Move task (Atomic Auto-Timer + Auto-Bump!)
+      // Move task (Atomic Auto-Timer + Auto-Bump for top-level; independent flexible status for sub-tasks!)
       if (parts.length === 4 && parts[1] === "tasks" && parts[3] === "move" && method === "POST") {
         const tid = decodeURIComponent(parts[2]);
         const task = this.store.tasks.find((t) => t.id === tid);
@@ -2361,13 +2542,14 @@ textarea {
         const fromStage = this.store.stages.find((s) => s.id === task.stage_id);
         const ts = nowIso();
         let bumped = null;
+        const isSubtask = Boolean(task.parent_task_id);
 
         if (task.stage_id === targetStage.id) {
           if (body.position !== null && body.position !== undefined) {
             task.position = Number(body.position);
             task.updated_at = ts;
           }
-          if (targetStage.kind === "active" && !this._openSessionFor(task.id)) {
+          if (targetStage.kind === "active" && !isSubtask && !this._openSessionFor(task.id)) {
             this.store.time_sessions.push({
               id: uid("sess"),
               task_id: task.id,
@@ -2379,6 +2561,29 @@ textarea {
               note: "",
             });
           }
+        } else if (isSubtask) {
+          if (targetStage.kind === "active") {
+            if (!task.actual_start_at) task.actual_start_at = ts;
+            task.actual_end_at = null;
+          } else if (targetStage.kind === "done") {
+            task.actual_end_at = ts;
+          } else if (fromStage && fromStage.kind === "done") {
+            task.actual_end_at = null;
+          }
+          task.stage_id = targetStage.id;
+          if (body.position !== null && body.position !== undefined) {
+            task.position = Number(body.position);
+          }
+          task.updated_at = ts;
+          this.store.stage_transitions.push({
+            id: uid("tr"),
+            task_id: task.id,
+            from_stage_id: fromStage ? fromStage.id : null,
+            to_stage_id: targetStage.id,
+            transitioned_at: ts,
+            reason: body.reason || "manual_drag",
+            meta: {},
+          });
         } else {
           if (fromStage && fromStage.kind === "active") {
             const reason = targetStage.kind === "done" ? "completed" : "moved_stage";
@@ -2405,7 +2610,7 @@ textarea {
           } else {
             let pos = body.position;
             if (pos === null || pos === undefined) {
-              const stageTasks = this.store.tasks.filter((t) => t.stage_id === targetStage.id && !t.archived);
+              const stageTasks = this.store.tasks.filter((t) => t.stage_id === targetStage.id && !t.parent_task_id && !t.archived);
               pos = stageTasks.reduce((m, t) => Math.max(m, t.position || 0), 0) + 100;
             }
             if (targetStage.kind === "done") task.actual_end_at = ts;
@@ -2528,6 +2733,7 @@ const STATE = {
   },
   draggingTaskId: null,
   theme: "dark",
+  collapsedSubtasks: new Set(),
 };
 
 const PRIORITY_META = {
@@ -2676,10 +2882,20 @@ function getStageByKind(kind) {
   return STATE.stages.find((s) => s.kind === kind);
 }
 
+function getTopLevelTasks() {
+  return STATE.tasks.filter((t) => !t.parent_task_id);
+}
+
+function getSubtasksFor(parentId) {
+  return STATE.tasks
+    .filter((t) => t.parent_task_id === parentId)
+    .sort((a, b) => a.position - b.position);
+}
+
 function getActiveTask() {
   const activeStage = getActiveStage();
   if (!activeStage) return null;
-  return STATE.tasks.find((t) => t.stage_id === activeStage.id) || null;
+  return STATE.tasks.find((t) => !t.parent_task_id && t.stage_id === activeStage.id) || null;
 }
 
 // ---------------------------------------------------------------------------
@@ -2744,11 +2960,16 @@ async function loadTaskDetail(taskId, shouldRender = true) {
 function getFilteredTasks() {
   const q = STATE.filters.search.trim().toLowerCase();
   const prio = STATE.filters.priority;
-  return STATE.tasks.filter((t) => {
-    if (prio && t.priority !== prio) return false;
+  return getTopLevelTasks().filter((t) => {
+    const subs = getSubtasksFor(t.id);
+    if (prio) {
+      const matchPrio = t.priority === prio || subs.some((s) => s.priority === prio);
+      if (!matchPrio) return false;
+    }
     if (q) {
-      const hay = `${t.title} ${t.description} ${JSON.stringify(t.custom_fields || {})}`.toLowerCase();
-      if (!hay.includes(q)) return false;
+      const selfHay = `${t.title} ${t.description} ${JSON.stringify(t.custom_fields || {})}`.toLowerCase();
+      const subHay = subs.map((s) => `${s.title} ${s.description} ${JSON.stringify(s.custom_fields || {})}`).join(" ").toLowerCase();
+      if (!selfHay.includes(q) && !subHay.includes(q)) return false;
     }
     return true;
   });
@@ -2770,7 +2991,9 @@ async function moveTaskToStage(taskId, targetStageId, position = null) {
       body: { stage_id: targetStageId, position, reason: "manual_drag" },
     });
 
-    if (res.bumped_task) {
+    if (task.parent_task_id) {
+      showToast(`已更新子任務「${res.task.title}」狀態為「${targetStage.name}」`, "success", 2200);
+    } else if (res.bumped_task) {
       const queueStage = getStageByKind("queue");
       showToast(
         `⚡ 已開始「${res.task.title}」計時！原進行中的「${res.bumped_task.title}」已結算耗時並移至「${queueStage ? queueStage.name : "排隊中"}」。`,
@@ -2901,14 +3124,16 @@ function renderLeftPane() {
     }, 0);
   }
   document.getElementById("stat-today-time").textContent = formatDuration(todaySecs);
-  document.getElementById("stat-total-tasks").textContent = String(STATE.tasks.length);
+  const topTasks = getTopLevelTasks();
+  const subCount = STATE.tasks.length - topTasks.length;
+  document.getElementById("stat-total-tasks").textContent = subCount > 0 ? `${topTasks.length} (+${subCount})` : String(topTasks.length);
 
   // Stage Nav List (supports drop!)
   const stageList = document.getElementById("stage-nav-list");
   stageList.innerHTML = "";
 
   const counts = {};
-  for (const t of STATE.tasks) {
+  for (const t of topTasks) {
     counts[t.stage_id] = (counts[t.stage_id] || 0) + 1;
   }
 
@@ -3015,6 +3240,82 @@ function renderCustomFieldPills(task) {
   return pills.join("");
 }
 
+function renderCardSubtasksSection(parentTask) {
+  const subs = getSubtasksFor(parentTask.id);
+  if (subs.length === 0) return { pillHtml: "", listHtml: "" };
+  const doneStage = getStageByKind("done");
+  const doneCount = doneStage ? subs.filter((s) => s.stage_id === doneStage.id).length : 0;
+  const isCollapsed = STATE.collapsedSubtasks.has(parentTask.id);
+
+  const pillHtml = `<button type="button" class="pill pill-subtask-toggle" data-toggle-subs="${escapeHtml(parentTask.id)}" title="點擊展開/收合子任務（點卡片兩下可新增）">${isCollapsed ? "▸" : "▾"} 📑 ${doneCount}/${subs.length}</button>`;
+
+  if (isCollapsed) return { pillHtml, listHtml: "" };
+
+  const rows = subs.map((sub) => {
+    const st = getStageById(sub.stage_id) || { color: "#64748b", kind: "custom", name: "" };
+    const isDone = st.kind === "done";
+    const opts = STATE.stages.map(
+      (s) => `<option value="${escapeHtml(s.id)}" ${s.id === sub.stage_id ? "selected" : ""}>${escapeHtml(s.icon || "")} ${escapeHtml(s.name)}</option>`
+    ).join("");
+    return `
+      <div class="subtask-row ${isDone ? "is-done" : ""} ${STATE.selectedTaskId === sub.id ? "selected" : ""}" data-subtask-id="${escapeHtml(sub.id)}">
+        <span class="subtask-dot" style="background:${escapeHtml(st.color)}"></span>
+        <span class="subtask-title" data-open-subtask="${escapeHtml(sub.id)}" title="${escapeHtml(sub.title)}（點選編輯詳情）">${escapeHtml(sub.title)}</span>
+        <select class="subtask-stage-select" data-subtask-stage="${escapeHtml(sub.id)}" style="border-color:${escapeHtml(st.color)}" title="隨時調整此子任務狀態">${opts}</select>
+      </div>
+    `;
+  }).join("");
+
+  return { pillHtml, listHtml: `<div class="card-subtasks">${rows}</div>` };
+}
+
+function bindCardSubtaskInteractions(cardEl, parentTask) {
+  const toggleBtn = cardEl.querySelector(`[data-toggle-subs="${parentTask.id}"]`);
+  if (toggleBtn) {
+    toggleBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (STATE.collapsedSubtasks.has(parentTask.id)) {
+        STATE.collapsedSubtasks.delete(parentTask.id);
+      } else {
+        STATE.collapsedSubtasks.add(parentTask.id);
+      }
+      renderActiveFocusZone();
+      renderBoardLanes();
+    });
+  }
+
+  const addSubBtn = cardEl.querySelector(".card-add-sub-btn");
+  if (addSubBtn) {
+    addSubBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openCreateSubtaskModal(parentTask);
+    });
+  }
+
+  cardEl.querySelectorAll("[data-open-subtask]").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      e.stopPropagation();
+      loadTaskDetail(el.dataset.openSubtask);
+    });
+  });
+
+  cardEl.querySelectorAll("[data-subtask-stage]").forEach((sel) => {
+    sel.addEventListener("click", (e) => e.stopPropagation());
+    sel.addEventListener("mousedown", (e) => e.stopPropagation());
+    sel.addEventListener("change", (e) => {
+      e.stopPropagation();
+      moveTaskToStage(sel.dataset.subtaskStage, sel.value);
+    });
+  });
+
+  // Double-click anywhere on the movable task card to quickly add a sub-task!
+  cardEl.addEventListener("dblclick", (e) => {
+    if (e.target.closest("button, select, input, a, .subtask-row")) return;
+    e.stopPropagation();
+    openCreateSubtaskModal(parentTask);
+  });
+}
+
 function renderActiveFocusZone() {
   const activeStage = getActiveStage();
   const labelEl = document.getElementById("active-stage-label");
@@ -3049,20 +3350,24 @@ function renderActiveFocusZone() {
     ? `<span style="color:var(--success);font-weight:700;font-size:12px;">● 計時中（開始於 ${formatShortDateTime(activeTask.active_session.started_at)}）</span>`
     : `<span style="color:var(--warning);font-weight:700;font-size:12px;">⏸ 已暫停計時</span>`;
 
+  const activeSubs = renderCardSubtasksSection(activeTask);
   slotBody.innerHTML = `
-    <div id="active-spotlight-card" class="active-card ${STATE.selectedTaskId === activeTask.id ? "selected" : ""}">
+    <div id="active-spotlight-card" class="active-card ${STATE.selectedTaskId === activeTask.id ? "selected" : ""}" title="點選檢視詳情 · 點兩下快速新增子任務">
       <div class="active-card-main">
         <div class="active-card-top">
           <span class="pill pill-priority-${activeTask.priority}">${prio.icon} ${prio.label}</span>
           <div class="active-card-title">${escapeHtml(activeTask.title)}</div>
+          <button class="card-add-sub-btn" title="新增子任務（或直接點卡片兩下）">＋子</button>
         </div>
         <div class="active-card-meta">
           <span>🚀 首次開始：${formatShortDateTime(activeTask.actual_start_at) || "剛剛"}</span>
           ${activeTask.planned_end_at ? `<span>📅 預定結束：${formatShortDateTime(activeTask.planned_end_at)}</span>` : ""}
         </div>
         <div class="card-badges">
+          ${activeSubs.pillHtml}
           ${renderCustomFieldPills(activeTask)}
         </div>
+        ${activeSubs.listHtml}
       </div>
 
       <div class="active-card-timer-box">
@@ -3086,8 +3391,9 @@ function renderActiveFocusZone() {
 
   const cardEl = document.getElementById("active-spotlight-card");
   attachCardDragEvents(cardEl, activeTask.id);
+  bindCardSubtaskInteractions(cardEl, activeTask);
   cardEl.addEventListener("click", (e) => {
-    if (e.target.closest("button")) return;
+    if (e.target.closest("button, select, input, .subtask-row")) return;
     loadTaskDetail(activeTask.id);
   });
 
@@ -3173,30 +3479,38 @@ function renderBoardLanes() {
       for (const task of laneTasks) {
         const card = document.createElement("div");
         card.className = `task-card priority-${task.priority} ${STATE.selectedTaskId === task.id ? "selected" : ""}`;
+        card.title = "點選檢視詳情 · 點兩下快速新增子任務";
 
         const prio = PRIORITY_META[task.priority] || PRIORITY_META.medium;
         const totalSecs = getLiveTaskTotalSeconds(task);
         const scheduleStr = task.planned_start_at || task.planned_end_at
           ? `${formatShortDateTime(task.planned_start_at) || "?"} ~ ${formatShortDateTime(task.planned_end_at) || "?"}`
           : "";
+        const subUi = renderCardSubtasksSection(task);
 
         card.innerHTML = `
           <div class="card-top-row">
             <div class="card-title">${escapeHtml(task.title)}</div>
-            ${activeStage ? `<button class="card-quick-start" title="立刻開始進行（自動計時）">▶</button>` : ""}
+            <div style="display:flex;gap:3px;flex-shrink:0;">
+              <button class="card-add-sub-btn" title="新增子任務（或點卡片兩下）">＋子</button>
+              ${activeStage ? `<button class="card-quick-start" title="立刻開始進行（自動計時）">▶</button>` : ""}
+            </div>
           </div>
           <div class="card-badges">
             <span class="pill pill-priority-${task.priority}">${prio.icon} ${prio.label}</span>
+            ${subUi.pillHtml}
             ${totalSecs > 0 ? `<span class="pill pill-time mono">⏱ ${formatDurationCompact(totalSecs)}</span>` : ""}
             ${scheduleStr ? `<span class="pill pill-schedule">📅 ${escapeHtml(scheduleStr)}</span>` : ""}
             ${renderCustomFieldPills(task)}
           </div>
+          ${subUi.listHtml}
         `;
 
         attachCardDragEvents(card, task.id);
+        bindCardSubtaskInteractions(card, task);
 
         card.addEventListener("click", (e) => {
-          if (e.target.closest(".card-quick-start")) return;
+          if (e.target.closest(".card-quick-start, .card-add-sub-btn, button, select, input, .subtask-row")) return;
           loadTaskDetail(task.id);
         });
 
@@ -3275,7 +3589,8 @@ function renderRightPane() {
 
 function renderTodayOverview(container) {
   const summary = STATE.summary || { today_sessions: [], stage_counts: {}, total_tasks: 0, date: "" };
-  const totalTasks = Math.max(1, STATE.tasks.length);
+  const topTasks = getTopLevelTasks();
+  const totalTasks = Math.max(1, topTasks.length);
 
   let todaySecs = 0;
   for (const s of summary.today_sessions || []) {
@@ -3283,7 +3598,7 @@ function renderTodayOverview(container) {
   }
 
   const stageBarsHtml = STATE.stages.map((st) => {
-    const cnt = STATE.tasks.filter((t) => t.stage_id === st.id).length;
+    const cnt = topTasks.filter((t) => t.stage_id === st.id).length;
     const pct = Math.round((cnt / totalTasks) * 100);
     return `
       <div class="stage-bar-row">
@@ -3405,6 +3720,66 @@ function renderTaskInspector(container, task) {
     }
   }
 
+  const isSubtask = Boolean(task.parent_task_id);
+  const parentInfo = task.parent_task || (isSubtask ? STATE.tasks.find((t) => t.id === task.parent_task_id) : null);
+  const subtasks = isSubtask ? [] : getSubtasksFor(task.id);
+  const doneSubCount = doneStage ? subtasks.filter((s) => s.stage_id === doneStage.id).length : 0;
+  const subPct = subtasks.length > 0 ? Math.round((doneSubCount / subtasks.length) * 100) : 0;
+
+  const backlogStage = getStageByKind("backlog") || STATE.stages[0];
+  const defaultNewSubStageId = backlogStage ? backlogStage.id : (STATE.stages[0]?.id || "");
+  const newSubStageOpts = STATE.stages.map(
+    (s) => `<option value="${escapeHtml(s.id)}" ${s.id === defaultNewSubStageId ? "selected" : ""}>${escapeHtml(s.icon || "")} ${escapeHtml(s.name)}</option>`
+  ).join("");
+
+  const subtasksBlockHtml = isSubtask ? "" : `
+    <div class="inspector-block">
+      <div class="block-title-row">
+        <span class="block-title">📑 子任務拆分 (${doneSubCount}/${subtasks.length})</span>
+        <span class="hint-text">各子項可隨時獨立切換狀態</span>
+      </div>
+      ${subtasks.length > 0 ? `
+        <div class="subtask-progress-track">
+          <div class="subtask-progress-fill" style="width:${subPct}%"></div>
+        </div>
+      ` : ""}
+      <div id="insp-subtasks-list" style="display:flex;flex-direction:column;gap:6px;">
+        ${subtasks.length === 0
+          ? `<div class="hint-text" style="text-align:center;padding:8px 0;">尚無子任務，可在下方輸入新增，或直接點兩下任務卡片快速新增！</div>`
+          : subtasks.map((sub) => {
+              const sst = getStageById(sub.stage_id) || { color: "#64748b", kind: "custom" };
+              const subOpts = STATE.stages.map(
+                (s) => `<option value="${escapeHtml(s.id)}" ${s.id === sub.stage_id ? "selected" : ""}>${escapeHtml(s.icon || "")} ${escapeHtml(s.name)}</option>`
+              ).join("");
+              return `
+                <div class="subtask-row ${sst.kind === "done" ? "is-done" : ""}">
+                  <span class="subtask-dot" style="background:${escapeHtml(sst.color)}"></span>
+                  <span class="subtask-title" data-insp-open-sub="${escapeHtml(sub.id)}" title="點擊檢視/編輯此子任務詳情">${escapeHtml(sub.title)}</span>
+                  <select class="subtask-stage-select" data-insp-sub-stage="${escapeHtml(sub.id)}" style="border-color:${escapeHtml(sst.color)}">${subOpts}</select>
+                  <button type="button" class="btn-icon" data-insp-promote-sub="${escapeHtml(sub.id)}" title="拆出成為獨立母任務卡片">↑</button>
+                  <button type="button" class="btn-icon" data-insp-del-sub="${escapeHtml(sub.id)}" title="刪除此子任務">✕</button>
+                </div>
+              `;
+            }).join("")}
+      </div>
+      <div class="subtask-add-inline">
+        <input id="insp-new-sub-title" type="text" placeholder="輸入子任務名稱（按 Enter 新增）..." />
+        <select id="insp-new-sub-stage" style="max-width:110px;">${newSubStageOpts}</select>
+        <button id="btn-insp-add-sub" type="button" class="btn btn-sm btn-primary">＋新增</button>
+      </div>
+    </div>
+  `;
+
+  const parentBreadcrumbHtml = isSubtask ? `
+    <div class="parent-breadcrumb">
+      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">↳ 子任務 · 母項目：<strong>${escapeHtml(parentInfo ? parentInfo.title : task.parent_task_id)}</strong></span>
+      <div style="display:flex;gap:5px;flex-shrink:0;">
+        ${parentInfo ? `<button id="btn-back-parent" type="button" class="btn btn-sm btn-ghost">← 回母任務</button>` : ""}
+        <button id="btn-promote-self" type="button" class="btn btn-sm btn-subtle" title="轉成看板上的獨立卡片">↑ 轉獨立卡</button>
+      </div>
+    </div>
+  ` : "";
+
   container.innerHTML = `
     <div class="inspector-header">
       <span class="hint-text mono">${escapeHtml(task.id)}</span>
@@ -3413,6 +3788,8 @@ function renderTaskInspector(container, task) {
         <button id="btn-inspector-delete" class="btn btn-sm btn-danger">🗑 刪除</button>
       </div>
     </div>
+
+    ${parentBreadcrumbHtml}
 
     <input id="insp-title" class="inspector-title-input" type="text" value="${escapeHtml(task.title)}" placeholder="任務標題" />
 
@@ -3428,9 +3805,11 @@ function renderTaskInspector(container, task) {
     </div>
 
     <div style="display:flex;gap:8px;">
-      ${!isActive && activeStage ? `<button id="btn-insp-start" class="btn btn-primary btn-sm" style="flex:1;">⚡ 設為現在進行中</button>` : ""}
+      ${!isSubtask && !isActive && activeStage ? `<button id="btn-insp-start" class="btn btn-primary btn-sm" style="flex:1;">⚡ 設為現在進行中</button>` : ""}
       ${doneStage && task.stage_id !== doneStage.id ? `<button id="btn-insp-done" class="btn btn-success btn-sm" style="flex:1;">✓ 標記已完成</button>` : ""}
     </div>
+
+    ${subtasksBlockHtml}
 
     <!-- Time & Schedule Block -->
     <div class="inspector-block">
@@ -3594,13 +3973,96 @@ function bindInspectorEvents(container, task) {
   });
 
   container.querySelector("#btn-inspector-delete").addEventListener("click", async () => {
-    if (!confirm(`確定要刪除任務「${task.title}」及其所有工時紀錄嗎？`)) return;
+    const subs = task.parent_task_id ? [] : getSubtasksFor(task.id);
+    const subWarn = subs.length > 0 ? `（連同其下 ${subs.length} 個子任務）` : "";
+    if (!confirm(`確定要刪除任務「${task.title}」${subWarn}及其所有工時紀錄嗎？`)) return;
+    const parentId = task.parent_task_id || null;
     await api(`/api/tasks/${encodeURIComponent(task.id)}`, { method: "DELETE" });
-    STATE.selectedTaskId = null;
+    STATE.selectedTaskId = parentId;
     STATE.selectedTaskDetail = null;
     showToast(`已刪除任務「${task.title}」`, "info");
-    await loadBootstrap(false);
+    await loadBootstrap(Boolean(parentId));
   });
+
+  // Sub-task inspector navigation & promote
+  const backParentBtn = container.querySelector("#btn-back-parent");
+  if (backParentBtn && task.parent_task_id) {
+    backParentBtn.addEventListener("click", () => loadTaskDetail(task.parent_task_id));
+  }
+  const promoteSelfBtn = container.querySelector("#btn-promote-self");
+  if (promoteSelfBtn) {
+    promoteSelfBtn.addEventListener("click", async () => {
+      await savePatch({ parent_task_id: null });
+      showToast(`已將「${task.title}」轉為獨立看板卡片`, "success");
+    });
+  }
+
+  // Sub-task list interactions inside parent inspector
+  container.querySelectorAll("[data-insp-open-sub]").forEach((el) => {
+    el.addEventListener("click", () => loadTaskDetail(el.dataset.inspOpenSub));
+  });
+  container.querySelectorAll("[data-insp-sub-stage]").forEach((sel) => {
+    sel.addEventListener("change", () => moveTaskToStage(sel.dataset.inspSubStage, sel.value));
+  });
+  container.querySelectorAll("[data-insp-promote-sub]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const subId = btn.dataset.inspPromoteSub;
+      await api(`/api/tasks/${encodeURIComponent(subId)}`, {
+        method: "PATCH",
+        body: { parent_task_id: null },
+      });
+      showToast("已將子任務拆出為獨立卡片", "success");
+      await loadBootstrap(true);
+    });
+  });
+  container.querySelectorAll("[data-insp-del-sub]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const subId = btn.dataset.inspDelSub;
+      const sub = STATE.tasks.find((t) => t.id === subId);
+      if (!confirm(`確定刪除子任務「${sub ? sub.title : subId}」？`)) return;
+      await api(`/api/tasks/${encodeURIComponent(subId)}`, { method: "DELETE" });
+      showToast("已刪除子任務", "info");
+      await loadBootstrap(true);
+    });
+  });
+
+  const addSubInline = async () => {
+    const titleEl = container.querySelector("#insp-new-sub-title");
+    const stageEl = container.querySelector("#insp-new-sub-stage");
+    if (!titleEl) return;
+    const title = titleEl.value.trim();
+    if (!title) {
+      titleEl.focus();
+      return;
+    }
+    try {
+      await api("/api/tasks", {
+        method: "POST",
+        body: {
+          title,
+          parent_task_id: task.id,
+          stage_id: stageEl ? stageEl.value : undefined,
+        },
+      });
+      showToast(`📑 已新增子任務「${title}」`, "success", 2200);
+      await loadBootstrap(true);
+      const nextInput = document.getElementById("insp-new-sub-title");
+      if (nextInput) nextInput.focus();
+    } catch (err) {
+      showToast(`新增子任務失敗：${err.message}`, "error");
+    }
+  };
+  const addSubBtn = container.querySelector("#btn-insp-add-sub");
+  if (addSubBtn) addSubBtn.addEventListener("click", addSubInline);
+  const addSubInput = container.querySelector("#insp-new-sub-title");
+  if (addSubInput) {
+    addSubInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        addSubInline();
+      }
+    });
+  }
 
   container.querySelector("#insp-title").addEventListener("change", (e) => {
     const val = e.target.value.trim();
@@ -3870,6 +4332,97 @@ function openCreateTaskModal(defaultStageId = null) {
     } catch (err) {
       showToast(`建立失敗：${err.message}`, "error");
     }
+  });
+}
+
+function openCreateSubtaskModal(parentTask) {
+  const backlog = getStageByKind("backlog") || STATE.stages[0];
+  const initialStage = backlog ? backlog.id : "";
+  const stageOpts = STATE.stages.map(
+    (s) => `<option value="${escapeHtml(s.id)}" ${s.id === initialStage ? "selected" : ""}>${escapeHtml(s.icon || "")} ${escapeHtml(s.name)}</option>`
+  ).join("");
+
+  const existingSubs = getSubtasksFor(parentTask.id);
+  const existingHint = existingSubs.length > 0
+    ? `目前已拆出 ${existingSubs.length} 個子任務`
+    : "將中大型任務拆成多個可獨立調整狀態的小項目";
+
+  openModal(`📑 新增子任務 · ${parentTask.title}`, `
+    <form id="create-subtask-form" style="display:flex;flex-direction:column;gap:12px;">
+      <div class="hint-text">母任務：<strong>${escapeHtml(parentTask.title)}</strong>（${existingHint}）</div>
+      <div class="form-group">
+        <label>子任務名稱 *</label>
+        <input id="nsub-title" type="text" required placeholder="例如：設計 API 規格、補齊單元測試..." autofocus />
+      </div>
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label>初始狀態 / 階段（隨時可改）</label>
+          <select id="nsub-stage">${stageOpts}</select>
+        </div>
+        <div class="form-group">
+          <label>優先級</label>
+          <select id="nsub-priority">
+            <option value="urgent">🔴 緊急</option>
+            <option value="high">🟠 高</option>
+            <option value="medium" selected>🔵 中</option>
+            <option value="low">⚪ 低</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>補充說明（選填）</label>
+        <textarea id="nsub-desc" placeholder="可紀錄此小項目的驗收標準或細節..."></textarea>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between;">
+        <button type="button" class="btn btn-subtle" id="nsub-add-more">＋ 新增並繼續拆下一個</button>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn btn-ghost" id="nsub-cancel">取消</button>
+          <button type="submit" class="btn btn-primary">建立子任務</button>
+        </div>
+      </div>
+    </form>
+  `);
+
+  const titleInput = document.getElementById("nsub-title");
+  titleInput.focus();
+  document.getElementById("nsub-cancel").addEventListener("click", closeModal);
+
+  const submitSubtask = async (keepOpen) => {
+    const title = titleInput.value.trim();
+    if (!title) {
+      titleInput.focus();
+      return;
+    }
+    try {
+      await api("/api/tasks", {
+        method: "POST",
+        body: {
+          title,
+          parent_task_id: parentTask.id,
+          stage_id: document.getElementById("nsub-stage").value,
+          priority: document.getElementById("nsub-priority").value,
+          description: document.getElementById("nsub-desc").value,
+        },
+      });
+      STATE.collapsedSubtasks.delete(parentTask.id);
+      showToast(`📑 已新增子任務「${title}」`, "success", 2400);
+      await loadBootstrap(true);
+      if (keepOpen) {
+        titleInput.value = "";
+        document.getElementById("nsub-desc").value = "";
+        titleInput.focus();
+      } else {
+        closeModal();
+      }
+    } catch (err) {
+      showToast(`建立子任務失敗：${err.message}`, "error");
+    }
+  };
+
+  document.getElementById("nsub-add-more").addEventListener("click", () => submitSubtask(true));
+  document.getElementById("create-subtask-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    submitSubtask(false);
   });
 }
 

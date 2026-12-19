@@ -22,7 +22,7 @@
     "text", "number", "date", "datetime", "select", "multiselect", "checkbox", "url",
   ]);
   const CORE_TASK_KEYS = new Set([
-    "id", "title", "description", "stage_id", "priority", "position",
+    "id", "title", "description", "stage_id", "parent_task_id", "priority", "position",
     "planned_start_at", "planned_end_at", "actual_start_at", "actual_end_at",
     "total_active_seconds", "custom_fields", "created_at", "updated_at",
     "archived", "auto_register_fields",
@@ -104,7 +104,7 @@
   function createDefaultStore() {
     const ts = nowIso();
     return {
-      version: 1,
+      version: 2,
       stages: [
         { id: "in_progress", name: "現在進行中", kind: "active", color: "#3b82f6", icon: "⚡", position: 0, is_system: true, wip_limit: 1, created_at: ts },
         { id: "queued", name: "排隊中", kind: "queue", color: "#f59e0b", icon: "📥", position: 1, is_system: true, wip_limit: null, created_at: ts },
@@ -227,10 +227,14 @@
 
     async _init() {
       this.store = await loadSnapshot();
-      // Normalize missing arrays if older backup imported
+      // Automatic zero-touch migration from v1 snapshots -> v2 (parent_task_id)
+      this.store.version = 2;
       this.store.stages = this.store.stages || [];
       this.store.fields = this.store.fields || [];
-      this.store.tasks = this.store.tasks || [];
+      this.store.tasks = (this.store.tasks || []).map((t) => ({
+        ...t,
+        parent_task_id: t.parent_task_id ?? null,
+      }));
       this.store.time_sessions = this.store.time_sessions || [];
       this.store.stage_transitions = this.store.stage_transitions || [];
       this.store.settings = this.store.settings || { theme: "dark" };
@@ -279,7 +283,7 @@
           ? data.fields
           : [];
       this.store = {
-        version: 1,
+        version: 2,
         stages: data.stages,
         fields: importedFields,
         tasks: data.tasks.map((t) => ({
@@ -287,6 +291,7 @@
           title: t.title,
           description: t.description || "",
           stage_id: t.stage_id,
+          parent_task_id: t.parent_task_id || null,
           priority: t.priority || "medium",
           position: Number(t.position || 0),
           planned_start_at: t.planned_start_at || null,
@@ -341,6 +346,7 @@
       const curElapsed = openSess ? elapsedSeconds(openSess.started_at, nowIso()) : 0;
       const out = {
         ...raw,
+        parent_task_id: raw.parent_task_id ?? null,
         custom_fields: mergedCf,
         active_session: openSess ? { ...openSess } : null,
         effective_active_seconds: (raw.total_active_seconds || 0) + curElapsed,
@@ -363,6 +369,12 @@
             from_stage_name: tr.from_stage_id ? stageNameMap[tr.from_stage_id] || null : null,
             to_stage_name: stageNameMap[tr.to_stage_id] || tr.to_stage_id,
           }));
+        out.subtasks = this.store.tasks
+          .filter((t) => t.parent_task_id === raw.id && !t.archived)
+          .sort((a, b) => a.position - b.position)
+          .map((st) => this._hydrateTask(st, false));
+        const pTask = raw.parent_task_id ? this.store.tasks.find((t) => t.id === raw.parent_task_id) : null;
+        out.parent_task = pTask ? { id: pTask.id, title: pTask.title, stage_id: pTask.stage_id } : null;
       }
       return out;
     }
@@ -426,11 +438,11 @@
       const activeStage = this._stageByKind("active");
       const queueStage = this._stageByKind("queue");
       const activeTasks = this.store.tasks.filter(
-        (t) => t.stage_id === activeStage.id && t.id !== incomingTaskId && !t.archived
+        (t) => t.stage_id === activeStage.id && !t.parent_task_id && t.id !== incomingTaskId && !t.archived
       );
       if (activeTasks.length === 0) return null;
 
-      const qTasks = this.store.tasks.filter((t) => t.stage_id === queueStage.id && !t.archived);
+      const qTasks = this.store.tasks.filter((t) => t.stage_id === queueStage.id && !t.parent_task_id && !t.archived);
       let nextPos = qTasks.reduce((m, t) => Math.min(m, t.position), 100) - 10;
       let firstBumped = null;
 
@@ -473,9 +485,14 @@
       const prefix = todayPrefix();
       const tsNow = nowIso();
       const stageCounts = {};
+      let totalSubtasks = 0;
       for (const t of this.store.tasks) {
         if (!t.archived) {
-          stageCounts[t.stage_id] = (stageCounts[t.stage_id] || 0) + 1;
+          if (t.parent_task_id) {
+            totalSubtasks += 1;
+          } else {
+            stageCounts[t.stage_id] = (stageCounts[t.stage_id] || 0) + 1;
+          }
         }
       }
       const taskMap = Object.fromEntries(this.store.tasks.map((t) => [t.id, t]));
@@ -504,10 +521,12 @@
         today_active_seconds: todaySecs,
         stage_counts: stageCounts,
         total_tasks: Object.values(stageCounts).reduce((a, b) => a + b, 0),
+        total_subtasks: totalSubtasks,
         today_sessions: todaySessions,
         theme: this.store.settings?.theme || "dark",
         db_path: dbLabel,
         stages_count: this.store.stages.length,
+        schema_version: 2,
       };
     }
 
@@ -515,6 +534,7 @@
       const stageMap = Object.fromEntries(this.store.stages.map((s) => [s.id, s.name]));
       const fields = this.listFields();
       const tasks = this.store.tasks.map((t) => this._hydrateTask(t, false));
+      const taskTitleMap = Object.fromEntries(tasks.map((t) => [t.id, t.title]));
       const knownKeys = fields.map((f) => f.field_key);
       const extraKeys = [];
       for (const t of tasks) {
@@ -532,7 +552,7 @@
       };
 
       const headers = [
-        "任務ID", "標題", "階段", "優先級", "描述",
+        "任務ID", "類型", "母任務ID", "母任務標題", "標題", "階段", "優先級", "描述",
         "預定開始", "預定結束", "實際開始", "實際完成",
         "累計耗時(秒)", "累計耗時(格式化)", "建立時間", "更新時間",
         ...allCfKeys.map((k) => labelMap[k] || k),
@@ -545,8 +565,10 @@
         const m = Math.floor((secs % 3600) / 60);
         const s = secs % 60;
         const fmt = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+        const pid = t.parent_task_id || "";
         const cols = [
-          t.id, t.title, stageMap[t.stage_id] || t.stage_id, t.priority, t.description,
+          t.id, pid ? "子任務" : "母任務", pid, pid ? (taskTitleMap[pid] || "") : "",
+          t.title, stageMap[t.stage_id] || t.stage_id, t.priority, t.description,
           t.planned_start_at || "", t.planned_end_at || "", t.actual_start_at || "", t.actual_end_at || "",
           secs, fmt, t.created_at, t.updated_at,
         ];
@@ -727,6 +749,14 @@
         if (!VALID_PRIORITIES.has(priority)) throw new Error(`無效優先級: ${priority}`);
         const targetStage = body.stage_id ? this._stageById(body.stage_id) : this._stageByKind("backlog");
 
+        let resolvedParentId = null;
+        if (body.parent_task_id) {
+          const p = this.store.tasks.find((t) => t.id === body.parent_task_id);
+          if (!p) throw new Error(`找不到母任務: ${body.parent_task_id}`);
+          resolvedParentId = p.parent_task_id || p.id;
+        }
+        const isSubtask = Boolean(resolvedParentId);
+
         const incomingCf = { ...(body.custom_fields || {}) };
         for (const [k, v] of Object.entries(body)) {
           if (!CORE_TASK_KEYS.has(k)) incomingCf[k] = v;
@@ -736,17 +766,20 @@
         const ts = nowIso();
         const taskId = uid("task");
         let bumped = null;
-        if (targetStage.kind === "active") {
+        if (targetStage.kind === "active" && !isSubtask) {
           bumped = this._bumpExistingActiveTasks(taskId, ts);
         }
-        const stageTasks = this.store.tasks.filter((t) => t.stage_id === targetStage.id && !t.archived);
-        const maxPos = stageTasks.reduce((m, t) => Math.max(m, t.position || 0), 0);
+        const peerTasks = isSubtask
+          ? this.store.tasks.filter((t) => t.parent_task_id === resolvedParentId && !t.archived)
+          : this.store.tasks.filter((t) => t.stage_id === targetStage.id && !t.parent_task_id && !t.archived);
+        const maxPos = peerTasks.reduce((m, t) => Math.max(m, t.position || 0), 0);
 
         const task = {
           id: taskId,
           title,
           description: String(body.description || ""),
           stage_id: targetStage.id,
+          parent_task_id: resolvedParentId,
           priority,
           position: body.position !== undefined ? Number(body.position) : maxPos + 100,
           planned_start_at: body.planned_start_at || null,
@@ -769,7 +802,7 @@
           reason: "created",
           meta: {},
         });
-        if (targetStage.kind === "active") {
+        if (targetStage.kind === "active" && !isSubtask) {
           this.store.time_sessions.push({
             id: uid("sess"),
             task_id: taskId,
@@ -803,6 +836,17 @@
           }
           if (body.description !== undefined) task.description = String(body.description);
           if (body.priority !== undefined) task.priority = body.priority;
+          if (Object.prototype.hasOwnProperty.call(body, "parent_task_id")) {
+            const reqP = body.parent_task_id || null;
+            if (reqP === tid) throw new Error("任務不可設為自己的母任務");
+            if (reqP) {
+              const p = this.store.tasks.find((t) => t.id === reqP);
+              if (!p) throw new Error(`找不到母任務: ${reqP}`);
+              task.parent_task_id = p.parent_task_id || p.id;
+            } else {
+              task.parent_task_id = null;
+            }
+          }
           if (Object.prototype.hasOwnProperty.call(body, "planned_start_at")) task.planned_start_at = body.planned_start_at || null;
           if (Object.prototype.hasOwnProperty.call(body, "planned_end_at")) task.planned_end_at = body.planned_end_at || null;
 
@@ -819,15 +863,19 @@
           return { task: this._hydrateTask(task, true), fields: this.listFields() };
         }
         if (method === "DELETE") {
-          this.store.tasks = this.store.tasks.filter((t) => t.id !== tid);
-          this.store.time_sessions = this.store.time_sessions.filter((s) => s.task_id !== tid);
-          this.store.stage_transitions = this.store.stage_transitions.filter((tr) => tr.task_id !== tid);
+          const toDelete = new Set([tid]);
+          for (const t of this.store.tasks) {
+            if (t.parent_task_id === tid) toDelete.add(t.id);
+          }
+          this.store.tasks = this.store.tasks.filter((t) => !toDelete.has(t.id));
+          this.store.time_sessions = this.store.time_sessions.filter((s) => !toDelete.has(s.task_id));
+          this.store.stage_transitions = this.store.stage_transitions.filter((tr) => !toDelete.has(tr.task_id));
           await this.persist();
-          return { deleted_task_id: tid, title: task.title };
+          return { deleted_task_id: tid, title: task.title, deleted_subtasks: toDelete.size - 1 };
         }
       }
 
-      // Move task (Atomic Auto-Timer + Auto-Bump!)
+      // Move task (Atomic Auto-Timer + Auto-Bump for top-level; independent flexible status for sub-tasks!)
       if (parts.length === 4 && parts[1] === "tasks" && parts[3] === "move" && method === "POST") {
         const tid = decodeURIComponent(parts[2]);
         const task = this.store.tasks.find((t) => t.id === tid);
@@ -836,13 +884,14 @@
         const fromStage = this.store.stages.find((s) => s.id === task.stage_id);
         const ts = nowIso();
         let bumped = null;
+        const isSubtask = Boolean(task.parent_task_id);
 
         if (task.stage_id === targetStage.id) {
           if (body.position !== null && body.position !== undefined) {
             task.position = Number(body.position);
             task.updated_at = ts;
           }
-          if (targetStage.kind === "active" && !this._openSessionFor(task.id)) {
+          if (targetStage.kind === "active" && !isSubtask && !this._openSessionFor(task.id)) {
             this.store.time_sessions.push({
               id: uid("sess"),
               task_id: task.id,
@@ -854,6 +903,29 @@
               note: "",
             });
           }
+        } else if (isSubtask) {
+          if (targetStage.kind === "active") {
+            if (!task.actual_start_at) task.actual_start_at = ts;
+            task.actual_end_at = null;
+          } else if (targetStage.kind === "done") {
+            task.actual_end_at = ts;
+          } else if (fromStage && fromStage.kind === "done") {
+            task.actual_end_at = null;
+          }
+          task.stage_id = targetStage.id;
+          if (body.position !== null && body.position !== undefined) {
+            task.position = Number(body.position);
+          }
+          task.updated_at = ts;
+          this.store.stage_transitions.push({
+            id: uid("tr"),
+            task_id: task.id,
+            from_stage_id: fromStage ? fromStage.id : null,
+            to_stage_id: targetStage.id,
+            transitioned_at: ts,
+            reason: body.reason || "manual_drag",
+            meta: {},
+          });
         } else {
           if (fromStage && fromStage.kind === "active") {
             const reason = targetStage.kind === "done" ? "completed" : "moved_stage";
@@ -880,7 +952,7 @@
           } else {
             let pos = body.position;
             if (pos === null || pos === undefined) {
-              const stageTasks = this.store.tasks.filter((t) => t.stage_id === targetStage.id && !t.archived);
+              const stageTasks = this.store.tasks.filter((t) => t.stage_id === targetStage.id && !t.parent_task_id && !t.archived);
               pos = stageTasks.reduce((m, t) => Math.max(m, t.position || 0), 0) + 100;
             }
             if (targetStage.kind === "done") task.actual_end_at = ts;

@@ -50,6 +50,7 @@ CORE_TASK_KEYS = frozenset(
         "title",
         "description",
         "stage_id",
+        "parent_task_id",
         "priority",
         "position",
         "planned_start_at",
@@ -296,6 +297,7 @@ class TrackerDatabase:
                     title TEXT NOT NULL,
                     description TEXT NOT NULL DEFAULT '',
                     stage_id TEXT NOT NULL REFERENCES stages(id),
+                    parent_task_id TEXT DEFAULT NULL REFERENCES tasks(id) ON DELETE CASCADE,
                     priority TEXT NOT NULL DEFAULT 'medium' CHECK(priority IN ('low','medium','high','urgent')),
                     position REAL NOT NULL DEFAULT 0,
                     planned_start_at TEXT DEFAULT NULL,
@@ -358,7 +360,25 @@ class TrackerDatabase:
                 """
             )
 
+        # Automatic zero-touch schema migration for existing v1.0 databases
+        with self._lock:
+            cols = {
+                r["name"]
+                for r in self._conn.execute("PRAGMA table_info(tasks)").fetchall()
+            }
+            if "parent_task_id" not in cols:
+                self._conn.execute(
+                    "ALTER TABLE tasks ADD COLUMN parent_task_id TEXT DEFAULT NULL REFERENCES tasks(id) ON DELETE CASCADE"
+                )
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_task_id, position)"
+            )
+
         with self._transaction() as cur:
+            cur.execute(
+                "INSERT INTO app_settings (key, value_json) VALUES ('schema_version', '2') "
+                "ON CONFLICT(key) DO UPDATE SET value_json = '2'"
+            )
 
             # Seed default stages if empty
             stage_count = cur.execute("SELECT COUNT(*) FROM stages").fetchone()[0]
@@ -508,6 +528,7 @@ class TrackerDatabase:
             "title": row["title"],
             "description": row["description"],
             "stage_id": row["stage_id"],
+            "parent_task_id": row["parent_task_id"],
             "priority": row["priority"],
             "position": row["position"],
             "planned_start_at": row["planned_start_at"],
@@ -785,12 +806,12 @@ class TrackerDatabase:
                 else json.loads(existing["default_value_json"])
             )
             show_on_card = (
-                1 if updates["show_on_card"] else 0
+                (1 if updates["show_on_card"] else 0)
                 if "show_on_card" in updates
                 else existing["show_on_card"]
             )
             required = (
-                1 if updates["required"] else 0
+                (1 if updates["required"] else 0)
                 if "required" in updates
                 else existing["required"]
             )
@@ -955,6 +976,30 @@ class TrackerDatabase:
 
             task["sessions"] = sessions
             task["transitions"] = transitions
+
+            # Attach sub-tasks (if parent) and parent info (if sub-task)
+            sub_rows = cur.execute(
+                "SELECT * FROM tasks WHERE parent_task_id = ? AND archived = 0 ORDER BY position ASC, created_at ASC",
+                (task_id,),
+            ).fetchall()
+            open_sessions = self._get_open_sessions_map(cur)
+            task["subtasks"] = [
+                self._row_to_task(sr, field_defs, open_sessions.get(sr["id"]))
+                for sr in sub_rows
+            ]
+            if row["parent_task_id"]:
+                p_row = cur.execute(
+                    "SELECT id, title, stage_id FROM tasks WHERE id = ?",
+                    (row["parent_task_id"],),
+                ).fetchone()
+                task["parent_task"] = (
+                    {"id": p_row["id"], "title": p_row["title"], "stage_id": p_row["stage_id"]}
+                    if p_row
+                    else None
+                )
+            else:
+                task["parent_task"] = None
+
             return task
 
     def create_task(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -985,8 +1030,20 @@ class TrackerDatabase:
         planned_start_at = payload.get("planned_start_at") or None
         planned_end_at = payload.get("planned_end_at") or None
         requested_stage_id = payload.get("stage_id")
+        requested_parent_id = payload.get("parent_task_id") or None
 
         with self._transaction() as cur:
+            resolved_parent_id: str | None = None
+            if requested_parent_id:
+                parent_row = cur.execute(
+                    "SELECT id, parent_task_id FROM tasks WHERE id = ?",
+                    (requested_parent_id,),
+                ).fetchone()
+                if parent_row is None:
+                    raise KeyError(f"Parent task not found: {requested_parent_id}")
+                # Keep clean 1-level hierarchy by attaching to root parent if nested
+                resolved_parent_id = parent_row["parent_task_id"] or parent_row["id"]
+
             if requested_stage_id:
                 stage_row = cur.execute(
                     "SELECT * FROM stages WHERE id = ?", (requested_stage_id,)
@@ -997,6 +1054,7 @@ class TrackerDatabase:
                 stage_row = self._get_stage_by_kind(cur, "backlog")
 
             target_stage_id = stage_row["id"]
+            is_subtask = resolved_parent_id is not None
             is_active_target = stage_row["kind"] == "active"
             is_done_target = stage_row["kind"] == "done"
 
@@ -1007,15 +1065,21 @@ class TrackerDatabase:
             ts = now_iso()
             task_id = f"task_{uuid.uuid4().hex[:12]}"
 
-            # If created directly in `active`, bump any existing active task first
+            # Top-level tasks entering `active` bump any existing top-level active task
             bumped_task_id = None
-            if is_active_target:
+            if is_active_target and not is_subtask:
                 bumped_task_id = self._bump_existing_active_tasks(cur, task_id, ts)
 
-            max_pos = cur.execute(
-                "SELECT COALESCE(MAX(position), 0) FROM tasks WHERE stage_id = ? AND archived = 0",
-                (target_stage_id,),
-            ).fetchone()[0]
+            if is_subtask:
+                max_pos = cur.execute(
+                    "SELECT COALESCE(MAX(position), 0) FROM tasks WHERE parent_task_id = ? AND archived = 0",
+                    (resolved_parent_id,),
+                ).fetchone()[0]
+            else:
+                max_pos = cur.execute(
+                    "SELECT COALESCE(MAX(position), 0) FROM tasks WHERE stage_id = ? AND parent_task_id IS NULL AND archived = 0",
+                    (target_stage_id,),
+                ).fetchone()[0]
             position = float(payload.get("position", float(max_pos) + 100.0))
 
             actual_start_at = ts if is_active_target else None
@@ -1024,16 +1088,17 @@ class TrackerDatabase:
             cur.execute(
                 """
                 INSERT INTO tasks (
-                    id, title, description, stage_id, priority, position,
+                    id, title, description, stage_id, parent_task_id, priority, position,
                     planned_start_at, planned_end_at, actual_start_at, actual_end_at,
                     total_active_seconds, custom_fields, created_at, updated_at, archived
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 0)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 0)
                 """,
                 (
                     task_id,
                     title,
                     description,
                     target_stage_id,
+                    resolved_parent_id,
                     priority,
                     position,
                     planned_start_at,
@@ -1054,7 +1119,7 @@ class TrackerDatabase:
                 (f"tr_{uuid.uuid4().hex[:12]}", task_id, target_stage_id, ts),
             )
 
-            if is_active_target:
+            if is_active_target and not is_subtask:
                 cur.execute(
                     """
                     INSERT INTO time_sessions (id, task_id, started_at, ended_at, duration_seconds, end_reason, bumped_by_task_id, note)
@@ -1097,10 +1162,25 @@ class TrackerDatabase:
                 else row["planned_end_at"]
             )
             archived = (
-                1 if payload["archived"] else 0
+                (1 if payload["archived"] else 0)
                 if "archived" in payload
                 else row["archived"]
             )
+            parent_task_id = row["parent_task_id"]
+            if "parent_task_id" in payload:
+                req_parent = payload["parent_task_id"] or None
+                if req_parent == task_id:
+                    raise ValueError("Task cannot be its own parent")
+                if req_parent is not None:
+                    p_row = cur.execute(
+                        "SELECT id, parent_task_id FROM tasks WHERE id = ?",
+                        (req_parent,),
+                    ).fetchone()
+                    if p_row is None:
+                        raise KeyError(f"Parent task not found: {req_parent}")
+                    parent_task_id = p_row["parent_task_id"] or p_row["id"]
+                else:
+                    parent_task_id = None
 
             # Merge dynamic custom fields (both nested `custom_fields` and extra top-level keys)
             existing_cf = json.loads(row["custom_fields"] or "{}")
@@ -1121,7 +1201,7 @@ class TrackerDatabase:
             cur.execute(
                 """
                 UPDATE tasks
-                SET title = ?, description = ?, priority = ?,
+                SET title = ?, description = ?, priority = ?, parent_task_id = ?,
                     planned_start_at = ?, planned_end_at = ?,
                     custom_fields = ?, archived = ?, updated_at = ?
                 WHERE id = ?
@@ -1130,6 +1210,7 @@ class TrackerDatabase:
                     title,
                     description,
                     priority,
+                    parent_task_id,
                     planned_start_at,
                     planned_end_at,
                     json.dumps(existing_cf, ensure_ascii=False),
@@ -1153,8 +1234,12 @@ class TrackerDatabase:
             row = cur.execute("SELECT id, title FROM tasks WHERE id = ?", (task_id,)).fetchone()
             if row is None:
                 raise KeyError(f"Task not found: {task_id}")
+            child_count = cur.execute(
+                "SELECT COUNT(*) FROM tasks WHERE parent_task_id = ?", (task_id,)
+            ).fetchone()[0]
+            cur.execute("DELETE FROM tasks WHERE parent_task_id = ?", (task_id,))
             cur.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
-            return {"deleted_task_id": task_id, "title": row["title"]}
+            return {"deleted_task_id": task_id, "title": row["title"], "deleted_subtasks": child_count}
 
     # ------------------------------------------------------------------
     # Atomic Drag-to-Active Timer & Auto-Bump Engine
@@ -1203,7 +1288,7 @@ class TrackerDatabase:
         queue_stage = self._get_stage_by_kind(cur, "queue")
 
         active_tasks = cur.execute(
-            "SELECT * FROM tasks WHERE stage_id = ? AND id != ? AND archived = 0",
+            "SELECT * FROM tasks WHERE stage_id = ? AND parent_task_id IS NULL AND id != ? AND archived = 0",
             (active_stage["id"], incoming_task_id),
         ).fetchall()
 
@@ -1212,7 +1297,7 @@ class TrackerDatabase:
             return None
 
         min_q_pos = cur.execute(
-            "SELECT COALESCE(MIN(position), 100.0) FROM tasks WHERE stage_id = ? AND archived = 0",
+            "SELECT COALESCE(MIN(position), 100.0) FROM tasks WHERE stage_id = ? AND parent_task_id IS NULL AND archived = 0",
             (queue_stage["id"],),
         ).fetchone()[0]
         next_pos = float(min_q_pos) - 10.0
@@ -1284,6 +1369,7 @@ class TrackerDatabase:
             ts = now_iso()
             bumped_task_id: str | None = None
             same_stage = task_row["stage_id"] == target_stage_id
+            is_subtask = task_row["parent_task_id"] is not None
 
             if same_stage:
                 # Reorder within the same stage
@@ -1292,8 +1378,8 @@ class TrackerDatabase:
                         "UPDATE tasks SET position = ?, updated_at = ? WHERE id = ?",
                         (float(position), ts, task_id),
                     )
-                # Ensure active task has a running session if user dragged it onto active slot
-                if target_stage["kind"] == "active":
+                # Ensure active top-level task has a running session if user dragged it onto active slot
+                if target_stage["kind"] == "active" and not is_subtask:
                     has_open = cur.execute(
                         "SELECT id FROM time_sessions WHERE task_id = ? AND ended_at IS NULL",
                         (task_id,),
@@ -1306,6 +1392,41 @@ class TrackerDatabase:
                             """,
                             (f"sess_{uuid.uuid4().hex[:12]}", task_id, ts),
                         )
+            elif is_subtask:
+                # Sub-tasks can freely change to ANY stage independently without bumping the parent's active focus slot
+                actual_start_at = task_row["actual_start_at"]
+                actual_end_at = task_row["actual_end_at"]
+                if target_stage["kind"] == "active":
+                    actual_start_at = actual_start_at or ts
+                    actual_end_at = None
+                elif target_stage["kind"] == "done":
+                    actual_end_at = ts
+                elif from_stage and from_stage["kind"] == "done":
+                    actual_end_at = None
+
+                next_pos = float(position) if position is not None else float(task_row["position"])
+                cur.execute(
+                    """
+                    UPDATE tasks
+                    SET stage_id = ?, position = ?, actual_start_at = ?, actual_end_at = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (target_stage_id, next_pos, actual_start_at, actual_end_at, ts, task_id),
+                )
+                cur.execute(
+                    """
+                    INSERT INTO stage_transitions (id, task_id, from_stage_id, to_stage_id, transitioned_at, reason, meta_json)
+                    VALUES (?, ?, ?, ?, ?, ?, '{}')
+                    """,
+                    (
+                        f"tr_{uuid.uuid4().hex[:12]}",
+                        task_id,
+                        task_row["stage_id"],
+                        target_stage_id,
+                        ts,
+                        reason,
+                    ),
+                )
             else:
                 # Leaving active stage -> close timer
                 if from_stage and from_stage["kind"] == "active":
@@ -1335,7 +1456,7 @@ class TrackerDatabase:
                 else:
                     if position is None:
                         max_pos = cur.execute(
-                            "SELECT COALESCE(MAX(position), 0) FROM tasks WHERE stage_id = ? AND archived = 0",
+                            "SELECT COALESCE(MAX(position), 0) FROM tasks WHERE stage_id = ? AND parent_task_id IS NULL AND archived = 0",
                             (target_stage_id,),
                         ).fetchone()[0]
                         position = float(max_pos) + 100.0
@@ -1430,9 +1551,12 @@ class TrackerDatabase:
             today_prefix = datetime.now().astimezone().strftime("%Y-%m-%d")
             stages = self.list_stages()
             counts_rows = cur.execute(
-                "SELECT stage_id, COUNT(*) AS cnt FROM tasks WHERE archived = 0 GROUP BY stage_id"
+                "SELECT stage_id, COUNT(*) AS cnt FROM tasks WHERE archived = 0 AND parent_task_id IS NULL GROUP BY stage_id"
             ).fetchall()
             stage_counts = {r["stage_id"]: int(r["cnt"]) for r in counts_rows}
+            subtask_count = cur.execute(
+                "SELECT COUNT(*) FROM tasks WHERE archived = 0 AND parent_task_id IS NOT NULL"
+            ).fetchone()[0]
 
             # Today's sessions
             sess_rows = cur.execute(
@@ -1481,10 +1605,12 @@ class TrackerDatabase:
                 "today_active_seconds": today_seconds,
                 "stage_counts": stage_counts,
                 "total_tasks": sum(stage_counts.values()),
+                "total_subtasks": int(subtask_count),
                 "today_sessions": today_sessions,
                 "theme": theme,
                 "db_path": str(self.db_path),
                 "stages_count": len(stages),
+                "schema_version": 2,
             }
 
     def set_setting(self, key: str, value: Any) -> dict[str, Any]:
@@ -1504,6 +1630,7 @@ class TrackerDatabase:
         stages = {s["id"]: s["name"] for s in self.list_stages()}
         fields = self.list_fields()
         tasks = self.list_tasks(include_archived=True)
+        task_title_by_id = {t["id"]: t["title"] for t in tasks}
 
         # Gather any ad-hoc keys not in definitions
         known_keys = [f["field_key"] for f in fields]
@@ -1522,6 +1649,9 @@ class TrackerDatabase:
 
         headers = [
             "任務ID",
+            "類型",
+            "母任務ID",
+            "母任務標題",
             "標題",
             "階段",
             "優先級",
@@ -1542,9 +1672,13 @@ class TrackerDatabase:
             h, rem = divmod(secs, 3600)
             m, s = divmod(rem, 60)
             formatted_dur = f"{h:02d}:{m:02d}:{s:02d}"
+            pid = t.get("parent_task_id") or ""
 
             row = [
                 t["id"],
+                "子任務" if pid else "母任務",
+                pid,
+                task_title_by_id.get(pid, "") if pid else "",
                 t["title"],
                 stages.get(t["stage_id"], t["stage_id"]),
                 t["priority"],

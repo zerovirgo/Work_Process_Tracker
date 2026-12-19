@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import tempfile
 import threading
 import time
@@ -156,6 +157,116 @@ class TestTrackerDatabase(unittest.TestCase):
         self.assertEqual(done_res["task"]["stage_id"], "done")
         self.assertIsNotNone(done_res["task"]["actual_end_at"])
         self.assertIsNone(done_res["task"]["active_session"])
+
+    def test_subtasks_independent_stages_promote_and_cascade_delete(self) -> None:
+        parent = self.db.create_task({"title": "中大型專案任務", "stage_id": "in_progress"})
+        sub1 = self.db.create_task({"title": "子項目 1：規格整理", "parent_task_id": parent["id"], "stage_id": "todo"})
+        sub2 = self.db.create_task({"title": "子項目 2：API 實作", "parent_task_id": parent["id"], "stage_id": "waiting"})
+        sub3 = self.db.create_task({"title": "子項目 3：測試驗證", "parent_task_id": parent["id"], "stage_id": "todo"})
+
+        # Switching sub1 to `in_progress` MUST NOT bump its parent out of Active Focus Zone!
+        m_sub1 = self.db.move_task(sub1["id"], "in_progress")
+        self.assertIsNone(m_sub1["bumped_task"])
+        self.assertEqual(m_sub1["task"]["stage_id"], "in_progress")
+        self.assertIsNotNone(m_sub1["task"]["actual_start_at"])
+
+        parent_refreshed = self.db.get_task(parent["id"])
+        self.assertEqual(parent_refreshed["stage_id"], "in_progress")
+        self.assertEqual(len(parent_refreshed["subtasks"]), 3)
+
+        # Sub-tasks can freely jump to `done` or custom stages independently (non-Gantt)
+        custom = self.db.create_stage("待審核", color="#14b8a6")
+        self.db.move_task(sub3["id"], "done")
+        self.db.move_task(sub2["id"], custom["id"])
+        self.assertEqual(self.db.get_task(sub3["id"])["stage_id"], "done")
+        self.assertIsNotNone(self.db.get_task(sub3["id"])["actual_end_at"])
+        self.assertEqual(self.db.get_task(sub2["id"])["stage_id"], custom["id"])
+
+        # CSV export includes parent/subtask metadata
+        csv_text = self.db.export_csv()
+        self.assertIn("母任務標題", csv_text)
+        self.assertIn("子任務", csv_text)
+        self.assertIn("中大型專案任務", csv_text)
+
+        # Promote sub2 to independent top-level card
+        promoted = self.db.update_task(sub2["id"], {"parent_task_id": None})
+        self.assertIsNone(promoted["parent_task_id"])
+
+        # Delete parent -> cascades to sub1 & sub3, but NOT promoted sub2!
+        del_res = self.db.delete_task(parent["id"])
+        self.assertEqual(del_res["deleted_subtasks"], 2)
+        with self.assertRaises(KeyError):
+            self.db.get_task(sub1["id"])
+        with self.assertRaises(KeyError):
+            self.db.get_task(sub3["id"])
+        self.assertEqual(self.db.get_task(sub2["id"])["title"], "子項目 2：API 實作")
+
+    def test_v1_legacy_database_auto_migration(self) -> None:
+        """Simulate opening an existing v1.0 database (without parent_task_id) and verify zero-touch upgrade."""
+        legacy_path = Path(self._tmp.name) / "legacy_v1.db"
+        conn = sqlite3.connect(str(legacy_path))
+        conn.executescript(
+            """
+            CREATE TABLE stages (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                color TEXT NOT NULL DEFAULT '#6366f1',
+                icon TEXT NOT NULL DEFAULT '',
+                position INTEGER NOT NULL DEFAULT 0,
+                is_system INTEGER NOT NULL DEFAULT 0,
+                wip_limit INTEGER DEFAULT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE tasks (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                stage_id TEXT NOT NULL REFERENCES stages(id),
+                priority TEXT NOT NULL DEFAULT 'medium',
+                position REAL NOT NULL DEFAULT 0,
+                planned_start_at TEXT DEFAULT NULL,
+                planned_end_at TEXT DEFAULT NULL,
+                actual_start_at TEXT DEFAULT NULL,
+                actual_end_at TEXT DEFAULT NULL,
+                total_active_seconds INTEGER NOT NULL DEFAULT 0,
+                custom_fields TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                archived INTEGER NOT NULL DEFAULT 0
+            );
+            INSERT INTO stages VALUES ('in_progress','現在進行中','active','#3b82f6','⚡',0,1,1,'2026-11-26T00:00:00+08:00');
+            INSERT INTO stages VALUES ('queued','排隊中','queue','#f59e0b','📥',1,1,NULL,'2026-11-26T00:00:00+08:00');
+            INSERT INTO stages VALUES ('todo','待辦','backlog','#6366f1','📋',2,1,NULL,'2026-11-26T00:00:00+08:00');
+            INSERT INTO stages VALUES ('waiting','等待中','waiting','#ec4899','⏳',3,1,NULL,'2026-11-26T00:00:00+08:00');
+            INSERT INTO stages VALUES ('done','已完成','done','#10b981','✅',4,1,NULL,'2026-11-26T00:00:00+08:00');
+            INSERT INTO tasks VALUES (
+                'task_legacy_001','舊版既有任務','舊資料描述','todo','high',100.0,
+                NULL,NULL,NULL,NULL,1800,'{"owner":"Alice"}',
+                '2026-11-26T00:00:00+08:00','2026-11-26T00:00:00+08:00',0
+            );
+            """
+        )
+        conn.commit()
+        conn.close()
+
+        # Open legacy v1.0 DB with new TrackerDatabase -> automatic migration!
+        migrated_db = TrackerDatabase(legacy_path)
+        try:
+            old_task = migrated_db.get_task("task_legacy_001")
+            self.assertEqual(old_task["title"], "舊版既有任務")
+            self.assertEqual(old_task["total_active_seconds"], 1800)
+            self.assertEqual(old_task["custom_fields"]["owner"], "Alice")
+            self.assertIsNone(old_task["parent_task_id"])
+
+            # Immediately attach a sub-task to the migrated v1.0 task!
+            sub = migrated_db.create_task({"title": "升級後新增的子項目", "parent_task_id": "task_legacy_001"})
+            self.assertEqual(sub["parent_task_id"], "task_legacy_001")
+            refreshed = migrated_db.get_task("task_legacy_001")
+            self.assertEqual(len(refreshed["subtasks"]), 1)
+            self.assertEqual(migrated_db.get_summary()["schema_version"], 2)
+        finally:
+            migrated_db.close()
 
 
 class TestTrackerHTTPServer(unittest.TestCase):

@@ -1346,6 +1346,139 @@ textarea {
   to { opacity: 1; transform: translateY(0); }
 }
 
+/* Sub-tasks inside cards & inspector */
+.card-subtasks {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.subtask-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.subtask-row:hover {
+  border-color: var(--border-strong);
+}
+
+.subtask-row.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--accent-soft);
+}
+
+.subtask-row.is-done .subtask-title {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+.subtask-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.subtask-title {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.subtask-stage-select {
+  font-size: 11px;
+  padding: 2px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  max-width: 102px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.pill-subtask-toggle {
+  cursor: pointer;
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.3);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.pill-subtask-toggle:hover {
+  background: rgba(16, 185, 129, 0.22);
+}
+
+.card-add-sub-btn {
+  opacity: 0;
+  background: rgba(16, 185, 129, 0.14);
+  color: #10b981;
+  border: none;
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: opacity 0.12s;
+}
+
+.task-card:hover .card-add-sub-btn,
+.active-card:hover .card-add-sub-btn {
+  opacity: 1;
+}
+
+.card-add-sub-btn:hover {
+  background: #10b981;
+  color: #fff;
+}
+
+.subtask-progress-track {
+  height: 6px;
+  background: var(--bg-input);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.subtask-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #3b82f6, #10b981);
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+
+.parent-breadcrumb {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  border: 1px solid rgba(59, 130, 246, 0.32);
+  font-size: 12px;
+}
+
+.subtask-add-inline {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 6px;
+}
+
 /* Scrollbar Styling */
 ::-webkit-scrollbar {
   width: 7px;
