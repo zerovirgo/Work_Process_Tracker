@@ -352,11 +352,34 @@ class TrackerRequestHandler(BaseHTTPRequestHandler):
             self._send_json(db.toggle_active_timer(task_id))
             return
 
-        if len(parts) == 3 and parts[1] == "sessions" and method in ("PATCH", "PUT"):
-            session_id = parts[2]
+        if len(parts) == 4 and parts[1] == "tasks" and parts[3] == "sessions" and method == "POST":
+            task_id = parts[2]
             body = self._read_json_body()
-            sess = db.update_session_note(session_id, str(body.get("note", "")))
-            self._send_json({"session": sess})
+            res = db.create_time_session(
+                task_id=task_id,
+                started_at=str(body.get("started_at", "")),
+                ended_at=str(body.get("ended_at", "")),
+                note=str(body.get("note", "")),
+                override_conflicts=bool(body.get("override_conflicts", True)),
+            )
+            self._send_json(res, HTTPStatus.CREATED)
+            return
+
+        if len(parts) == 3 and parts[1] == "sessions":
+            session_id = parts[2]
+            if method in ("PATCH", "PUT"):
+                body = self._read_json_body()
+                res = db.update_time_session(session_id, body)
+                self._send_json(res)
+                return
+            if method == "DELETE":
+                self._send_json(db.delete_time_session(session_id))
+                return
+
+        if path == "/api/timeline" and method == "GET":
+            date_str = query.get("date", [None])[0]
+            focus_task_id = query.get("task_id", [None])[0]
+            self._send_json(db.get_timeline_comparison(date_str=date_str, focus_task_id=focus_task_id))
             return
 
         self._send_json({"error": f"Unknown endpoint: {method} {path}"}, HTTPStatus.NOT_FOUND)

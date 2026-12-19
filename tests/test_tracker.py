@@ -268,6 +268,72 @@ class TestTrackerDatabase(unittest.TestCase):
         finally:
             migrated_db.close()
 
+    def test_manual_time_sessions_all_conflict_override_cases_and_guards(self) -> None:
+        t_active = self.db.create_task({"title": "正在進行的任務", "stage_id": "in_progress"})
+        t_a = self.db.create_task({"title": "任務 A（排隊中）", "stage_id": "queued"})
+        t_b = self.db.create_task({"title": "任務 B（待辦）", "stage_id": "todo"})
+        t_done = self.db.create_task({"title": "已完成歷史任務", "stage_id": "done"})
+
+        # Guard: cannot manually add time segment while task is sitting on `in_progress`
+        with self.assertRaises(ValueError):
+            self.db.create_time_session(
+                t_active["id"],
+                "2026-12-19T09:00:00+08:00",
+                "2026-12-19T10:00:00+08:00",
+            )
+
+        # Seed multiple independent segments on Task A (queued) + one on Done task
+        s_a1 = self.db.create_time_session(t_a["id"], "2026-12-19T10:00:00+08:00", "2026-12-19T11:00:00+08:00")["session"]
+        s_a2 = self.db.create_time_session(t_a["id"], "2026-12-19T14:00:00+08:00", "2026-12-19T15:00:00+08:00")["session"]
+        s_a3 = self.db.create_time_session(t_a["id"], "2026-12-19T16:30:00+08:00", "2026-12-19T17:30:00+08:00")["session"]
+        self.db.create_time_session(t_done["id"], "2026-12-19T10:00:00+08:00", "2026-12-19T11:00:00+08:00", override_conflicts=False)
+        self.assertEqual(self.db.get_task(t_a["id"])["total_active_seconds"], 10800)
+
+        # Case 1 (Trim Right Tail): Task B adds 10:30-11:30 -> trims Task A's 10:00-11:00 to 10:00-10:30 (1800s),
+        # while Completed task's 10:00-11:00 MUST NOT be overwritten!
+        res1 = self.db.create_time_session(t_b["id"], "2026-12-19T10:30:00+08:00", "2026-12-19T11:30:00+08:00")
+        self.assertEqual(len(res1["overridden_sessions"]), 1)
+        self.assertEqual(res1["overridden_sessions"][0]["action"], "trimmed_end")
+        self.assertEqual(self.db.get_task(t_done["id"])["total_active_seconds"], 3600)
+
+        # Case 2 (Trim Left Head): Task B adds 09:30-10:15 -> trims Task A's 10:00-10:30 to 10:15-10:30 (900s)
+        res2 = self.db.create_time_session(t_b["id"], "2026-12-19T09:30:00+08:00", "2026-12-19T10:15:00+08:00")
+        self.assertEqual(res2["overridden_sessions"][0]["action"], "trimmed_start")
+
+        # Case 3 (Middle Split): Task B adds 14:20-14:40 -> splits Task A's 14:00-15:00 into [14:00-14:20] + [14:40-15:00]
+        res3 = self.db.create_time_session(t_b["id"], "2026-12-19T14:20:00+08:00", "2026-12-19T14:40:00+08:00")
+        self.assertEqual(res3["overridden_sessions"][0]["action"], "split")
+
+        # Case 4 (Complete Coverage / Delete): Task B adds 16:00-18:00 -> deletes Task A's 16:30-17:30
+        res4 = self.db.create_time_session(t_b["id"], "2026-12-19T16:00:00+08:00", "2026-12-19T18:00:00+08:00")
+        self.assertEqual(res4["overridden_sessions"][0]["action"], "deleted")
+
+        # Verify Task A remaining segments: 15m (900s) + 20m (1200s) + 20m (1200s) = 3300s across 3 segments!
+        a_after = self.db.get_task(t_a["id"])
+        self.assertEqual(a_after["total_active_seconds"], 3300)
+        self.assertEqual(len(a_after["sessions"]), 3)
+
+        # Edit one of Task B's segments independently (expand 14:20-14:40 -> 14:10-14:50) -> trims both split pieces of A!
+        b_mid_sess = res3["session"]["id"]
+        upd = self.db.update_time_session(
+            b_mid_sess,
+            {"started_at": "2026-12-19T14:10:00+08:00", "ended_at": "2026-12-19T14:50:00+08:00"},
+        )
+        self.assertEqual(len(upd["overridden_sessions"]), 2)
+        self.assertEqual(self.db.get_task(t_a["id"])["total_active_seconds"], 2100)  # 900 + 600 + 600
+
+        # Delete a segment and verify duration recomputation
+        b_before_del = self.db.get_task(t_b["id"])["total_active_seconds"]
+        self.db.delete_time_session(b_mid_sess)
+        self.assertEqual(self.db.get_task(t_b["id"])["total_active_seconds"], b_before_del - 2400)
+
+        # Timeline comparison excludes `done` task unless focused
+        tl = self.db.get_timeline_comparison(date_str="2026-12-19", focus_task_id=t_b["id"])
+        tl_task_ids = {s["task_id"] for s in tl["sessions"]}
+        self.assertIn(t_a["id"], tl_task_ids)
+        self.assertIn(t_b["id"], tl_task_ids)
+        self.assertNotIn(t_done["id"], tl_task_ids)
+
 
 class TestTrackerHTTPServer(unittest.TestCase):
     def setUp(self) -> None:

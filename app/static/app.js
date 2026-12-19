@@ -42,6 +42,8 @@ const END_REASON_LABELS = {
   completed: "任務完成",
   paused: "手動暫停",
   manual_stop: "手動停止",
+  manual_entry: "手動新增時段",
+  conflict_split: "衝突自動分割",
 };
 
 const COLOR_PRESETS = [
@@ -774,6 +776,7 @@ function renderBoardLanes() {
           <div class="card-top-row">
             <div class="card-title">${escapeHtml(task.title)}</div>
             <div style="display:flex;gap:3px;flex-shrink:0;">
+              <button class="card-timeline-btn" title="編輯／新增工作時間段與對照時間軸">🕒</button>
               <button class="card-add-sub-btn" title="新增子任務（或點卡片兩下）">＋子</button>
               ${activeStage ? `<button class="card-quick-start" title="立刻開始進行（自動計時）">▶</button>` : ""}
             </div>
@@ -792,9 +795,17 @@ function renderBoardLanes() {
         bindCardSubtaskInteractions(card, task);
 
         card.addEventListener("click", (e) => {
-          if (e.target.closest(".card-quick-start, .card-add-sub-btn, button, select, input, .subtask-row")) return;
+          if (e.target.closest(".card-quick-start, .card-add-sub-btn, .card-timeline-btn, button, select, input, .subtask-row")) return;
           loadTaskDetail(task.id);
         });
+
+        const tlBtn = card.querySelector(".card-timeline-btn");
+        if (tlBtn) {
+          tlBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            openTimelineEditorModal(task.id);
+          });
+        }
 
         const quickBtn = card.querySelector(".card-quick-start");
         if (quickBtn && activeStage) {
@@ -959,12 +970,13 @@ function renderTaskInspector(container, task) {
   // Dynamic Custom Fields HTML
   const cfHtml = renderInspectorCustomFieldsHtml(task);
 
+  const canEditTimeline = !(isActive && !isSubtask);
   // Sessions or Transitions HTML
   let historyHtml = "";
   if (STATE.inspectorTab === "sessions") {
     const sessions = task.sessions || [];
     if (sessions.length === 0) {
-      historyHtml = `<div class="hint-text" style="text-align:center;padding:12px;">尚無工作時段紀錄，拖入「現在進行中」即可自動計時。</div>`;
+      historyHtml = `<div class="hint-text" style="text-align:center;padding:12px;">尚無工作時段紀錄，可拖入「現在進行中」自動計時${canEditTimeline ? "，或點擊上方「🕒 時間軸編輯 / ＋新增時段」手動補登" : ""}。</div>`;
     } else {
       historyHtml = sessions.map((s) => {
         const running = !s.ended_at;
@@ -978,7 +990,10 @@ function renderTaskInspector(container, task) {
           <div class="session-item ${running ? "running" : ""}">
             <div class="session-top">
               <span class="mono">${formatShortDateTime(s.started_at)} → ${running ? "進行中" : formatShortDateTime(s.ended_at)}</span>
-              <span class="mono" style="color:${running ? "var(--success)" : "var(--accent)"}">${formatDuration(dur)}</span>
+              <div style="display:flex;align-items:center;gap:4px;">
+                <span class="mono" style="color:${running ? "var(--success)" : "var(--accent)"}">${formatDuration(dur)}</span>
+                ${!running && canEditTimeline ? `<button type="button" class="btn-icon" data-edit-session="${escapeHtml(s.id)}" title="在時間軸中獨立編輯此時段">✎</button><button type="button" class="btn-icon" data-del-session="${escapeHtml(s.id)}" title="刪除此時段">🗑</button>` : ""}
+              </div>
             </div>
             <div class="session-meta">狀態：${escapeHtml(reasonText)}</div>
             <input class="session-note-input" data-session-note="${escapeHtml(s.id)}" type="text" placeholder="添加此時段備註（按 Enter 儲存）..." value="${escapeHtml(s.note || "")}" />
@@ -1097,6 +1112,9 @@ function renderTaskInspector(container, task) {
     <div class="inspector-block">
       <div class="block-title-row">
         <span class="block-title">⏱ 起訖時間與花費工時</span>
+        ${canEditTimeline
+          ? `<button id="btn-insp-timeline" type="button" class="btn-mini" title="開啟時間軸對照、修改或新增時間段">🕒 時間軸 / ＋時段</button>`
+          : `<span class="hint-text" title="先將卡片移出進行中即可編輯時間段">⚡ 工作中</span>`}
       </div>
       <div class="time-summary-row">
         <div class="time-kpi">
@@ -1464,6 +1482,27 @@ function bindInspectorEvents(container, task) {
     });
   });
 
+  // Session timeline editor & quick delete
+  const openTlBtn = container.querySelector("#btn-insp-timeline");
+  if (openTlBtn) {
+    openTlBtn.addEventListener("click", () => openTimelineEditorModal(task.id));
+  }
+  container.querySelectorAll("[data-edit-session]").forEach((btn) => {
+    btn.addEventListener("click", () => openTimelineEditorModal(task.id, btn.dataset.editSession));
+  });
+  container.querySelectorAll("[data-del-session]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("確定刪除此工作時段？系統將自動重算任務累計耗時。")) return;
+      try {
+        await api(`/api/sessions/${encodeURIComponent(btn.dataset.delSession)}`, { method: "DELETE" });
+        showToast("已刪除工作時段並重算耗時", "info");
+        await loadBootstrap(true);
+      } catch (err) {
+        showToast(`刪除失敗：${err.message}`, "error");
+      }
+    });
+  });
+
   // Session note inline edit
   container.querySelectorAll("[data-session-note]").forEach((input) => {
     input.addEventListener("keydown", async (e) => {
@@ -1483,13 +1522,16 @@ function bindInspectorEvents(container, task) {
 // Modals: Create Task / Stage Manager / Custom Field Manager
 // ---------------------------------------------------------------------------
 
-function openModal(title, bodyHtml) {
+function openModal(title, bodyHtml, wide = false) {
+  const dlg = document.getElementById("modal-dialog");
+  dlg.classList.toggle("modal-wide", Boolean(wide));
   document.getElementById("modal-title").textContent = title;
   document.getElementById("modal-body").innerHTML = bodyHtml;
   document.getElementById("modal-backdrop").classList.remove("hidden");
 }
 
 function closeModal() {
+  document.getElementById("modal-dialog").classList.remove("modal-wide");
   document.getElementById("modal-backdrop").classList.add("hidden");
 }
 
@@ -1706,6 +1748,700 @@ function openCreateSubtaskModal(parentTask) {
     e.preventDefault();
     submitSubtask(false);
   });
+}
+
+// ---------------------------------------------------------------------------
+// Interactive Time-Segment Editor & Non-Completed Comparison Timeline Modal
+// ---------------------------------------------------------------------------
+
+function toLocalDateStr(d) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function msToLocalIso(ms) {
+  const d = new Date(ms);
+  const pad = (n) => String(n).padStart(2, "0");
+  const offsetMin = -d.getTimezoneOffset();
+  const sign = offsetMin >= 0 ? "+" : "-";
+  const absMin = Math.abs(offsetMin);
+  return (
+    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
+    `T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}` +
+    `${sign}${pad(Math.floor(absMin / 60))}:${pad(absMin % 60)}`
+  );
+}
+
+function formatHHMM(ms) {
+  const d = new Date(ms);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+async function openTimelineEditorModal(taskId, initialSessionId = null) {
+  const taskRes = await api(`/api/tasks/${encodeURIComponent(taskId)}`);
+  let task = taskRes.task;
+  const activeStage = getActiveStage();
+  if (activeStage && task.stage_id === activeStage.id && !task.parent_task_id) {
+    showToast("此任務目前正在「現在進行中」，請先移出進行中（拿下）後再編輯時間段", "warning", 4200);
+    return;
+  }
+
+  const closedSessions = () => (task.sessions || []).filter((s) => Boolean(s.ended_at));
+
+  // Choose initial segment or draft new segment
+  let selectedId = null; // null => creating a new draft segment
+  let draftStartMs = 0;
+  let draftEndMs = 0;
+  let draftNote = "";
+
+  const initDraftRange = (dateStr, centerHour = null) => {
+    const base = new Date(`${dateStr}T00:00:00`);
+    const now = new Date();
+    const h = centerHour !== null ? centerHour : (dateStr === toLocalDateStr(now) ? Math.max(0, now.getHours() - 1) : 9);
+    const s = new Date(base.getTime() + h * 3600000);
+    draftStartMs = s.getTime();
+    draftEndMs = draftStartMs + 3600000;
+    draftNote = "";
+  };
+
+  const closedList = closedSessions();
+  const initialSess = initialSessionId
+    ? closedList.find((s) => s.id === initialSessionId)
+    : closedList[0];
+
+  let viewDate = toLocalDateStr(new Date());
+  if (initialSess) {
+    selectedId = initialSess.id;
+    draftStartMs = new Date(initialSess.started_at).getTime();
+    draftEndMs = new Date(initialSess.ended_at).getTime();
+    draftNote = initialSess.note || "";
+    viewDate = toLocalDateStr(new Date(draftStartMs));
+  } else {
+    selectedId = null;
+    initDraftRange(viewDate);
+  }
+
+  const tlState = {
+    unit: "min",        // "min" | "hour"
+    step: 10,           // 1 | 10
+    viewRange: "work",  // "full" (0-24) | "work" (7-22) | "am" (6-14) | "pm" (12-22)
+    overrideConflicts: true,
+    timelineSessions: [],
+  };
+
+  const RANGE_BOUNDS = {
+    full: [0, 24],
+    work: [7, 22],
+    am: [6, 14],
+    pm: [12, 22],
+  };
+
+  const loadTimelineData = async () => {
+    const [tData, tlData] = await Promise.all([
+      api(`/api/tasks/${encodeURIComponent(taskId)}`),
+      api(`/api/timeline?date=${encodeURIComponent(viewDate)}&task_id=${encodeURIComponent(taskId)}`),
+    ]);
+    task = tData.task;
+    tlState.timelineSessions = tlData.sessions || [];
+  };
+
+  const getStepMs = (overrideStep = null) => {
+    const mult = overrideStep !== null ? overrideStep : tlState.step;
+    return mult * (tlState.unit === "hour" ? 3600000 : 60000);
+  };
+
+  const getSnapMs = () => {
+    if (tlState.unit === "min") return tlState.step * 60000;
+    return tlState.step === 10 ? 3600000 : 900000; // 1h -> snap 15m, 10h -> snap 1h
+  };
+
+  const computeLiveConflicts = () => {
+    const conflicts = [];
+    for (const s of tlState.timelineSessions) {
+      if (s.id === selectedId) continue;
+      if (s.is_running || !s.ended_at) continue;
+      if (s.stage_kind === "done" && s.task_id !== taskId) continue;
+      const oStart = new Date(s.started_at).getTime();
+      const oEnd = new Date(s.ended_at).getTime();
+      const overlapStart = Math.max(draftStartMs, oStart);
+      const overlapEnd = Math.min(draftEndMs, oEnd);
+      if (overlapEnd > overlapStart) {
+        conflicts.push({
+          session: s,
+          overlapStart,
+          overlapEnd,
+          overlapMinutes: Math.max(1, Math.round((overlapEnd - overlapStart) / 60000)),
+        });
+      }
+    }
+    return conflicts;
+  };
+
+  const renderModalContent = () => {
+    const [startHour, endHour] = RANGE_BOUNDS[tlState.viewRange] || [0, 24];
+    const dayMidnightMs = new Date(`${viewDate}T00:00:00`).getTime();
+    const winStartMs = dayMidnightMs + startHour * 3600000;
+    const winEndMs = dayMidnightMs + endHour * 3600000;
+    const winSpanMs = winEndMs - winStartMs;
+
+    const toPct = (ms) => ((ms - winStartMs) / winSpanMs) * 100;
+    const clampPct = (p) => Math.max(0, Math.min(100, p));
+
+    const allOwnClosed = closedSessions();
+    const conflicts = computeLiveConflicts();
+    const conflictSessionIds = new Set(conflicts.map((c) => c.session.id));
+
+    // Group OTHER non-completed tasks that have sessions on this day
+    const otherTracksMap = new Map();
+    for (const s of tlState.timelineSessions) {
+      if (s.task_id === taskId) continue;
+      if (!otherTracksMap.has(s.task_id)) {
+        otherTracksMap.set(s.task_id, {
+          task_id: s.task_id,
+          task_title: s.task_title,
+          stage_name: s.stage_name,
+          stage_color: s.stage_color || "#6366f1",
+          sessions: [],
+        });
+      }
+      otherTracksMap.get(s.task_id).sessions.push(s);
+    }
+
+    // Build hour ruler ticks
+    const hourStep = (endHour - startHour) > 16 ? 2 : 1;
+    let rulerHtml = "";
+    let gridLinesHtml = "";
+    for (let h = startHour; h <= endHour; h += hourStep) {
+      const pct = ((h - startHour) / (endHour - startHour)) * 100;
+      if (h < endHour) {
+        rulerHtml += `<div class="tl-tick mono" style="left:${pct}%">${String(h).padStart(2, "0")}:00</div>`;
+      }
+      gridLinesHtml += `<div class="tl-gridline" style="left:${pct}%"></div>`;
+    }
+
+    const nowMs = Date.now();
+    const nowLineHtml = nowMs >= winStartMs && nowMs <= winEndMs
+      ? `<div class="tl-now-line" style="left:${toPct(nowMs)}%" title="現在時間"></div>`
+      : "";
+
+    // Build current task track bars
+    let ownBarsHtml = "";
+    for (const s of tlState.timelineSessions) {
+      if (s.task_id !== taskId || s.id === selectedId || !s.ended_at) continue;
+      const sMs = new Date(s.started_at).getTime();
+      const eMs = new Date(s.ended_at).getTime();
+      if (eMs <= winStartMs || sMs >= winEndMs) continue;
+      const left = clampPct(toPct(sMs));
+      const right = clampPct(toPct(eMs));
+      const w = Math.max(0.8, right - left);
+      const isConf = conflictSessionIds.has(s.id);
+      ownBarsHtml += `
+        <div class="tl-bar own-inactive ${isConf ? "has-conflict" : ""}" data-tl-pick-seg="${escapeHtml(s.id)}"
+             style="left:${left}%;width:${w}%;" title="點擊切換編輯此段：${formatHHMM(sMs)}–${formatHHMM(eMs)}">
+          ${formatHHMM(sMs)}–${formatHHMM(eMs)}
+        </div>
+      `;
+    }
+
+    // Active editing / draft bar
+    if (draftEndMs > winStartMs && draftStartMs < winEndMs) {
+      const left = clampPct(toPct(draftStartMs));
+      const right = clampPct(toPct(draftEndMs));
+      const w = Math.max(1.5, right - left);
+      ownBarsHtml += `
+        <div id="tl-active-bar" class="tl-bar own-editing ${selectedId === null ? "is-draft" : ""}"
+             style="left:${left}%;width:${w}%;" title="拖曳本體平移時間，拖曳左右邊緣調整起訖時間">
+          <div class="tl-handle tl-handle-left" data-tl-drag="left" title="拖曳調整開始時間">⋮</div>
+          <span class="mono" style="pointer-events:none;">${formatHHMM(draftStartMs)}–${formatHHMM(draftEndMs)}</span>
+          <div class="tl-handle tl-handle-right" data-tl-drag="right" title="拖曳調整結束時間">⋮</div>
+        </div>
+      `;
+    }
+
+    // Render conflict overlays on current track
+    for (const c of conflicts) {
+      if (c.overlapEnd <= winStartMs || c.overlapStart >= winEndMs) continue;
+      const left = clampPct(toPct(c.overlapStart));
+      const right = clampPct(toPct(c.overlapEnd));
+      ownBarsHtml += `<div class="tl-conflict-overlay" style="left:${left}%;width:${Math.max(0.6, right - left)}%"></div>`;
+    }
+
+    // Build comparison tracks for other non-completed tasks
+    let otherTracksHtml = "";
+    if (otherTracksMap.size === 0) {
+      otherTracksHtml = `
+        <div class="tl-track-row">
+          <div class="tl-label-cell"><span class="tl-label-sub">其他非已完成任務</span></div>
+          <div class="tl-track-canvas" style="display:flex;align-items:center;padding-left:12px;color:var(--text-muted);font-size:12px;">
+            ${gridLinesHtml}${nowLineHtml}
+            <span style="z-index:2;">此日期尚無其他非已完成任務的工作時段</span>
+          </div>
+        </div>
+      `;
+    } else {
+      for (const trk of otherTracksMap.values()) {
+        let bars = "";
+        for (const s of trk.sessions) {
+          const sMs = new Date(s.started_at).getTime();
+          const eMs = new Date(s.effective_ended_at || s.ended_at).getTime();
+          if (eMs <= winStartMs || sMs >= winEndMs) continue;
+          const left = clampPct(toPct(sMs));
+          const right = clampPct(toPct(eMs));
+          const isConf = conflictSessionIds.has(s.id);
+          bars += `
+            <div class="tl-bar other-task ${isConf ? "has-conflict" : ""}"
+                 style="left:${left}%;width:${Math.max(0.8, right - left)}%;background:${escapeHtml(trk.stage_color)};"
+                 title="${escapeHtml(trk.task_title)} (${formatHHMM(sMs)}–${s.is_running ? "進行中" : formatHHMM(eMs)})${isConf ? " ⚠️ 重疊衝突" : ""}">
+              ${formatHHMM(sMs)}–${s.is_running ? "進行中" : formatHHMM(eMs)}
+            </div>
+          `;
+        }
+        otherTracksHtml += `
+          <div class="tl-track-row">
+            <div class="tl-label-cell">
+              <div class="tl-label-title" title="${escapeHtml(trk.task_title)}">${escapeHtml(trk.task_title)}</div>
+              <div class="tl-label-sub"><span style="color:${escapeHtml(trk.stage_color)}">●</span> ${escapeHtml(trk.stage_name)}</div>
+            </div>
+            <div class="tl-track-canvas">${gridLinesHtml}${nowLineHtml}${bars}</div>
+          </div>
+        `;
+      }
+    }
+
+    // Segment pills strip (each segment independently editable!)
+    const segPillsHtml = allOwnClosed.map((s, idx) => {
+      const sMs = new Date(s.started_at).getTime();
+      const eMs = new Date(s.ended_at).getTime();
+      const dStr = toLocalDateStr(new Date(sMs)).slice(5);
+      return `
+        <button type="button" class="tl-seg-pill ${selectedId === s.id ? "active" : ""}" data-seg-select="${escapeHtml(s.id)}">
+          <span class="mono">#${idx + 1}</span>
+          <span class="mono">${dStr} ${formatHHMM(sMs)}–${formatHHMM(eMs)}</span>
+          <span style="color:var(--text-muted)">(${formatDurationCompact(s.duration_seconds)})</span>
+        </button>
+      `;
+    }).join("");
+
+    const unitLabel = tlState.unit === "hour" ? "時" : "分";
+    const durSecs = Math.max(0, Math.floor((draftEndMs - draftStartMs) / 1000));
+
+    const conflictBannerHtml = conflicts.length > 0
+      ? `
+        <div class="tl-conflict-banner">
+          <div><strong>⚠️ 偵測到 ${conflicts.length} 段時間衝突（新時段可覆蓋舊時段）：</strong></div>
+          ${conflicts.map((c) => `
+            <div class="mono" style="font-size:11.5px;">
+              • 「${escapeHtml(c.session.task_title)}」 ${formatHHMM(new Date(c.session.started_at).getTime())}–${formatHHMM(new Date(c.session.ended_at).getTime())}（重疊約 ${c.overlapMinutes} 分鐘）
+            </div>
+          `).join("")}
+          <label style="display:flex;align-items:center;gap:6px;margin-top:4px;cursor:pointer;color:var(--text-primary);">
+            <input id="tl-override-chk" type="checkbox" ${tlState.overrideConflicts ? "checked" : ""} />
+            <span>儲存時以新修改的時間段<strong>自動覆蓋／裁切／分割</strong>上述舊時段</span>
+          </label>
+        </div>
+      `
+      : `<div class="tl-ok-banner">✓ 與其他非已完成任務目前無時間重疊衝突</div>`;
+
+    openModal(`🕒 工作時間軸與多時段編輯 · ${task.title}`, `
+      <div class="tl-toolbar">
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <button id="tl-prev-day" type="button" class="btn btn-sm btn-ghost">◀ 前一天</button>
+          <input id="tl-date-picker" type="date" value="${escapeHtml(viewDate)}" style="padding:4px 8px;" />
+          <button id="tl-today" type="button" class="btn btn-sm btn-ghost">今天</button>
+          <button id="tl-next-day" type="button" class="btn btn-sm btn-ghost">後一天 ▶</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <div class="tl-btn-group">
+            <button type="button" class="btn btn-sm ${tlState.viewRange === "full" ? "btn-primary" : "btn-ghost"}" data-tl-range="full">全天</button>
+            <button type="button" class="btn btn-sm ${tlState.viewRange === "work" ? "btn-primary" : "btn-ghost"}" data-tl-range="work">07–22</button>
+            <button type="button" class="btn btn-sm ${tlState.viewRange === "am" ? "btn-primary" : "btn-ghost"}" data-tl-range="am">上午</button>
+            <button type="button" class="btn btn-sm ${tlState.viewRange === "pm" ? "btn-primary" : "btn-ghost"}" data-tl-range="pm">下午</button>
+          </div>
+          <button id="tl-add-new-seg" type="button" class="btn btn-sm btn-success">＋ 新增一段時間</button>
+        </div>
+      </div>
+
+      <!-- Multi-segment independent selector -->
+      <div class="tl-seg-strip">
+        <span class="hint-text" style="margin:0;">此任務時段（各段獨立調整）：</span>
+        ${segPillsHtml || `<span class="hint-text" style="margin:0;">尚無歷史時段</span>`}
+        ${selectedId === null ? `<span class="tl-seg-pill draft active">✨ 新時間段（尚未儲存）</span>` : ""}
+      </div>
+
+      <!-- Interactive Comparison Timeline -->
+      <div class="tl-board">
+        <div class="tl-ruler-row">
+          <div class="tl-label-cell" style="background:var(--bg-elevated);font-weight:700;color:var(--text-secondary);">任務時間軸對照</div>
+          <div class="tl-ruler-canvas">${rulerHtml}</div>
+        </div>
+        <div class="tl-track-row is-current">
+          <div class="tl-label-cell">
+            <div class="tl-label-title" style="color:var(--accent);">★ ${escapeHtml(task.title)}</div>
+            <div class="tl-label-sub">可拖曳條狀平移 / 拉左右邊縮放</div>
+          </div>
+          <div id="tl-current-canvas" class="tl-track-canvas" data-win-start="${winStartMs}" data-win-end="${winEndMs}">
+            ${gridLinesHtml}${nowLineHtml}${ownBarsHtml}
+          </div>
+        </div>
+        ${otherTracksHtml}
+      </div>
+
+      <!-- Precision +/- Time Controls (Hours / Minutes & 1 / 10 steps) -->
+      <div class="tl-controls-card">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="block-title">⏱ 精準加減時間控制</span>
+            <div class="tl-btn-group" title="切換時間單位：分鐘或小時">
+              <button type="button" class="btn btn-sm ${tlState.unit === "min" ? "btn-primary" : "btn-ghost"}" data-tl-unit="min">分鐘</button>
+              <button type="button" class="btn btn-sm ${tlState.unit === "hour" ? "btn-primary" : "btn-ghost"}" data-tl-unit="hour">小時</button>
+            </div>
+            <div class="tl-btn-group" title="切換主要調整檔位：1 檔或 10 檔">
+              <button type="button" class="btn btn-sm ${tlState.step === 1 ? "btn-primary" : "btn-ghost"}" data-tl-step="1">1 檔</button>
+              <button type="button" class="btn btn-sm ${tlState.step === 10 ? "btn-primary" : "btn-ghost"}" data-tl-step="10">10 檔</button>
+            </div>
+          </div>
+          <div class="mono" style="font-size:13px;font-weight:700;color:var(--accent);">
+            本段時長：${formatDuration(durSecs)}（步進 ±${tlState.step} ${unitLabel}）
+          </div>
+        </div>
+
+        <div class="tl-nudge-row">
+          <span class="tl-nudge-label">開始時間</span>
+          <button type="button" class="tl-step-btn ${tlState.step === 10 ? "primary-step" : ""}" data-nudge="start" data-dir="-1" data-mult="10">-10${unitLabel}</button>
+          <button type="button" class="tl-step-btn ${tlState.step === 1 ? "primary-step" : ""}" data-nudge="start" data-dir="-1" data-mult="1">-1${unitLabel}</button>
+          <input id="tl-input-start" type="datetime-local" value="${toDatetimeLocalValue(msToLocalIso(draftStartMs))}" />
+          <button type="button" class="tl-step-btn ${tlState.step === 1 ? "primary-step" : ""}" data-nudge="start" data-dir="1" data-mult="1">+1${unitLabel}</button>
+          <button type="button" class="tl-step-btn ${tlState.step === 10 ? "primary-step" : ""}" data-nudge="start" data-dir="1" data-mult="10">+10${unitLabel}</button>
+        </div>
+
+        <div class="tl-nudge-row">
+          <span class="tl-nudge-label">結束時間</span>
+          <button type="button" class="tl-step-btn ${tlState.step === 10 ? "primary-step" : ""}" data-nudge="end" data-dir="-1" data-mult="10">-10${unitLabel}</button>
+          <button type="button" class="tl-step-btn ${tlState.step === 1 ? "primary-step" : ""}" data-nudge="end" data-dir="-1" data-mult="1">-1${unitLabel}</button>
+          <input id="tl-input-end" type="datetime-local" value="${toDatetimeLocalValue(msToLocalIso(draftEndMs))}" />
+          <button type="button" class="tl-step-btn ${tlState.step === 1 ? "primary-step" : ""}" data-nudge="end" data-dir="1" data-mult="1">+1${unitLabel}</button>
+          <button type="button" class="tl-step-btn ${tlState.step === 10 ? "primary-step" : ""}" data-nudge="end" data-dir="1" data-mult="10">+10${unitLabel}</button>
+        </div>
+
+        <div class="tl-nudge-row">
+          <span class="tl-nudge-label">整段平移</span>
+          <button type="button" class="tl-step-btn ${tlState.step === 10 ? "primary-step" : ""}" data-nudge="both" data-dir="-1" data-mult="10">◀ -10${unitLabel}</button>
+          <button type="button" class="tl-step-btn ${tlState.step === 1 ? "primary-step" : ""}" data-nudge="both" data-dir="-1" data-mult="1">◀ -1${unitLabel}</button>
+          <button type="button" class="tl-step-btn ${tlState.step === 1 ? "primary-step" : ""}" data-nudge="both" data-dir="1" data-mult="1">+1${unitLabel} ▶</button>
+          <button type="button" class="tl-step-btn ${tlState.step === 10 ? "primary-step" : ""}" data-nudge="both" data-dir="1" data-mult="10">+10${unitLabel} ▶</button>
+          <input id="tl-input-note" type="text" style="flex:1;min-width:160px;" placeholder="此時段備註（選填）..." value="${escapeHtml(draftNote)}" />
+        </div>
+      </div>
+
+      ${conflictBannerHtml}
+
+      <div class="modal-footer" style="justify-content:space-between;">
+        <div>
+          ${selectedId !== null ? `<button id="tl-btn-delete" type="button" class="btn btn-danger">🗑 刪除此時段</button>` : ""}
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button id="tl-btn-close" type="button" class="btn btn-ghost">關閉</button>
+          <button id="tl-btn-save" type="button" class="btn btn-primary">
+            ${selectedId === null ? "💾 新增此時間段" : "💾 儲存修改"}${conflicts.length > 0 && tlState.overrideConflicts ? "（覆蓋衝突）" : ""}
+          </button>
+        </div>
+      </div>
+    `, true);
+
+    bindTimelineModalEvents();
+  };
+
+  const bindTimelineModalEvents = () => {
+    const body = document.getElementById("modal-body");
+
+    const shiftViewDate = async (deltaDays) => {
+      const d = new Date(`${viewDate}T12:00:00`);
+      d.setDate(d.getDate() + deltaDays);
+      viewDate = toLocalDateStr(d);
+      await loadTimelineData();
+      renderModalContent();
+    };
+
+    body.querySelector("#tl-prev-day").addEventListener("click", () => shiftViewDate(-1));
+    body.querySelector("#tl-next-day").addEventListener("click", () => shiftViewDate(1));
+    body.querySelector("#tl-today").addEventListener("click", async () => {
+      viewDate = toLocalDateStr(new Date());
+      await loadTimelineData();
+      renderModalContent();
+    });
+    body.querySelector("#tl-date-picker").addEventListener("change", async (e) => {
+      if (!e.target.value) return;
+      viewDate = e.target.value;
+      await loadTimelineData();
+      renderModalContent();
+    });
+
+    body.querySelectorAll("[data-tl-range]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        tlState.viewRange = btn.dataset.tlRange;
+        renderModalContent();
+      });
+    });
+
+    body.querySelectorAll("[data-tl-unit]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        tlState.unit = btn.dataset.tlUnit;
+        renderModalContent();
+      });
+    });
+
+    body.querySelectorAll("[data-tl-step]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        tlState.step = Number(btn.dataset.tlStep);
+        renderModalContent();
+      });
+    });
+
+    // Switch between existing segments of this task independently
+    const pickSegment = async (segId) => {
+      const found = closedSessions().find((s) => s.id === segId);
+      if (!found) return;
+      selectedId = found.id;
+      draftStartMs = new Date(found.started_at).getTime();
+      draftEndMs = new Date(found.ended_at).getTime();
+      draftNote = found.note || "";
+      const segDate = toLocalDateStr(new Date(draftStartMs));
+      if (segDate !== viewDate) {
+        viewDate = segDate;
+        await loadTimelineData();
+      }
+      renderModalContent();
+    };
+
+    body.querySelectorAll("[data-seg-select]").forEach((btn) => {
+      btn.addEventListener("click", () => pickSegment(btn.dataset.segSelect));
+    });
+    body.querySelectorAll("[data-tl-pick-seg]").forEach((bar) => {
+      bar.addEventListener("click", (e) => {
+        e.stopPropagation();
+        pickSegment(bar.dataset.tlPickSeg);
+      });
+    });
+
+    // Add new independent segment
+    body.querySelector("#tl-add-new-seg").addEventListener("click", () => {
+      selectedId = null;
+      // Place after the latest segment on viewDate if one exists, otherwise default hour
+      const daySegs = tlState.timelineSessions
+        .filter((s) => s.ended_at)
+        .sort((a, b) => new Date(b.ended_at).getTime() - new Date(a.ended_at).getTime());
+      if (daySegs.length > 0) {
+        draftStartMs = new Date(daySegs[0].ended_at).getTime();
+        draftEndMs = draftStartMs + 3600000;
+        draftNote = "";
+      } else {
+        initDraftRange(viewDate);
+      }
+      renderModalContent();
+    });
+
+    // +/- Precision nudging
+    body.querySelectorAll("[data-nudge]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const target = btn.dataset.nudge;
+        const dir = Number(btn.dataset.dir);
+        const mult = Number(btn.dataset.mult);
+        const delta = dir * getStepMs(mult);
+
+        if (target === "start") {
+          const next = draftStartMs + delta;
+          if (next < draftEndMs - 60000) draftStartMs = next;
+          else draftStartMs = draftEndMs - 60000;
+        } else if (target === "end") {
+          const next = draftEndMs + delta;
+          if (next > draftStartMs + 60000) draftEndMs = next;
+          else draftEndMs = draftStartMs + 60000;
+        } else if (target === "both") {
+          draftStartMs += delta;
+          draftEndMs += delta;
+        }
+
+        const newDate = toLocalDateStr(new Date(draftStartMs));
+        if (newDate !== viewDate) {
+          viewDate = newDate;
+          await loadTimelineData();
+        }
+        renderModalContent();
+      });
+    });
+
+    // Direct datetime-local inputs
+    body.querySelector("#tl-input-start").addEventListener("change", async (e) => {
+      const ms = new Date(e.target.value).getTime();
+      if (!Number.isNaN(ms)) {
+        draftStartMs = ms;
+        if (draftEndMs <= draftStartMs) draftEndMs = draftStartMs + 1800000;
+        const newDate = toLocalDateStr(new Date(draftStartMs));
+        if (newDate !== viewDate) {
+          viewDate = newDate;
+          await loadTimelineData();
+        }
+        renderModalContent();
+      }
+    });
+    body.querySelector("#tl-input-end").addEventListener("change", (e) => {
+      const ms = new Date(e.target.value).getTime();
+      if (!Number.isNaN(ms) && ms > draftStartMs) {
+        draftEndMs = ms;
+        renderModalContent();
+      } else {
+        showToast("結束時間必須晚於開始時間", "warning", 2200);
+        renderModalContent();
+      }
+    });
+    body.querySelector("#tl-input-note").addEventListener("input", (e) => {
+      draftNote = e.target.value;
+    });
+
+    const ovChk = body.querySelector("#tl-override-chk");
+    if (ovChk) {
+      ovChk.addEventListener("change", () => {
+        tlState.overrideConflicts = ovChk.checked;
+        renderModalContent();
+      });
+    }
+
+    // Drag & Resize directly on the timeline track!
+    const canvas = body.querySelector("#tl-current-canvas");
+    const activeBar = body.querySelector("#tl-active-bar");
+    if (canvas && activeBar) {
+      const winStartMs = Number(canvas.dataset.winStart);
+      const winEndMs = Number(canvas.dataset.winEnd);
+      const winSpanMs = winEndMs - winStartMs;
+
+      activeBar.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const mode = e.target.dataset.tlDrag || "move"; // "move" | "left" | "right"
+        const rect = canvas.getBoundingClientRect();
+        const origX = e.clientX;
+        const origStart = draftStartMs;
+        const origEnd = draftEndMs;
+        const snapMs = getSnapMs();
+
+        const onMove = (ev) => {
+          const dxPx = ev.clientX - origX;
+          const rawDeltaMs = (dxPx / rect.width) * winSpanMs;
+          const snappedDelta = Math.round(rawDeltaMs / snapMs) * snapMs;
+
+          if (mode === "move") {
+            draftStartMs = origStart + snappedDelta;
+            draftEndMs = origEnd + snappedDelta;
+          } else if (mode === "left") {
+            draftStartMs = Math.min(origEnd - 60000, origStart + snappedDelta);
+          } else if (mode === "right") {
+            draftEndMs = Math.max(origStart + 60000, origEnd + snappedDelta);
+          }
+          renderModalContent();
+        };
+
+        const onUp = () => {
+          window.removeEventListener("mousemove", onMove);
+          window.removeEventListener("mouseup", onUp);
+        };
+
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+      });
+    }
+
+    // Click empty space on current task track to place a new 1-hour segment there
+    if (canvas) {
+      canvas.addEventListener("dblclick", (e) => {
+        if (e.target.closest(".tl-bar")) return;
+        const rect = canvas.getBoundingClientRect();
+        const winStartMs = Number(canvas.dataset.winStart);
+        const winEndMs = Number(canvas.dataset.winEnd);
+        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        const snapMs = getSnapMs();
+        const clickedMs = winStartMs + Math.round((ratio * (winEndMs - winStartMs)) / snapMs) * snapMs;
+        selectedId = null;
+        draftStartMs = clickedMs;
+        draftEndMs = clickedMs + 3600000;
+        draftNote = "";
+        renderModalContent();
+      });
+    }
+
+    body.querySelector("#tl-btn-close").addEventListener("click", closeModal);
+
+    // Delete current segment
+    const delBtn = body.querySelector("#tl-btn-delete");
+    if (delBtn && selectedId !== null) {
+      delBtn.addEventListener("click", async () => {
+        if (!confirm("確定刪除此時間段？")) return;
+        try {
+          await api(`/api/sessions/${encodeURIComponent(selectedId)}`, { method: "DELETE" });
+          showToast("已刪除時間段並重算累計工時", "info");
+          await loadTimelineData();
+          await loadBootstrap(true);
+          const remaining = closedSessions();
+          if (remaining.length > 0) {
+            selectedId = remaining[0].id;
+            draftStartMs = new Date(remaining[0].started_at).getTime();
+            draftEndMs = new Date(remaining[0].ended_at).getTime();
+            draftNote = remaining[0].note || "";
+          } else {
+            selectedId = null;
+            initDraftRange(viewDate);
+          }
+          renderModalContent();
+        } catch (err) {
+          showToast(`刪除失敗：${err.message}`, "error");
+        }
+      });
+    }
+
+    // Save (Create or Update with conflict override!)
+    body.querySelector("#tl-btn-save").addEventListener("click", async () => {
+      if (draftEndMs <= draftStartMs) {
+        showToast("結束時間必須晚於開始時間", "error");
+        return;
+      }
+      const payload = {
+        started_at: msToLocalIso(draftStartMs),
+        ended_at: msToLocalIso(draftEndMs),
+        note: draftNote,
+        override_conflicts: tlState.overrideConflicts,
+      };
+      try {
+        let res;
+        if (selectedId === null) {
+          res = await api(`/api/tasks/${encodeURIComponent(taskId)}/sessions`, {
+            method: "POST",
+            body: payload,
+          });
+          selectedId = res.session.id;
+        } else {
+          res = await api(`/api/sessions/${encodeURIComponent(selectedId)}`, {
+            method: "PATCH",
+            body: payload,
+          });
+        }
+        const ovCount = (res.overridden_sessions || []).length;
+        if (ovCount > 0) {
+          const names = Array.from(new Set(res.overridden_sessions.map((x) => `「${x.task_title}」`))).join("、");
+          showToast(`✅ 已儲存時間段，並自動覆蓋調整了 ${names} 共 ${ovCount} 段重疊時段！`, "warning", 4800);
+        } else {
+          showToast("✅ 已儲存工作時間段並更新累計耗時", "success");
+        }
+        await loadTimelineData();
+        await loadBootstrap(true);
+        renderModalContent();
+      } catch (err) {
+        showToast(`儲存時間段失敗：${err.message}`, "error", 4800);
+      }
+    });
+  };
+
+  await loadTimelineData();
+  renderModalContent();
 }
 
 function openStageModal(stage = null) {

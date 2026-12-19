@@ -1532,6 +1532,325 @@ class TrackerDatabase:
 
         return {"action": action, "task": self.get_task(task_id)}
 
+    def _recompute_task_time_stats(self, cur: sqlite3.Cursor, task_id: str, ts: str) -> None:
+        """Recompute total_active_seconds and actual_start_at from time_sessions."""
+        agg = cur.execute(
+            """
+            SELECT
+                COALESCE(SUM(CASE WHEN ended_at IS NOT NULL THEN duration_seconds ELSE 0 END), 0) AS total_secs,
+                MIN(started_at) AS first_start
+            FROM time_sessions
+            WHERE task_id = ?
+            """,
+            (task_id,),
+        ).fetchone()
+        total_secs = int(agg["total_secs"] or 0)
+        first_start = agg["first_start"]
+        cur.execute(
+            """
+            UPDATE tasks
+            SET total_active_seconds = ?,
+                actual_start_at = COALESCE(?, actual_start_at),
+                updated_at = ?
+            WHERE id = ?
+            """,
+            (total_secs, first_start, ts, task_id),
+        )
+
+    def _ensure_task_editable_timeline(self, cur: sqlite3.Cursor, task_id: str) -> sqlite3.Row:
+        """Ensure a task exists and is NOT currently active on the Active Focus Slot."""
+        row = cur.execute(
+            """
+            SELECT t.*, st.kind AS stage_kind
+            FROM tasks t
+            JOIN stages st ON st.id = t.stage_id
+            WHERE t.id = ?
+            """,
+            (task_id,),
+        ).fetchone()
+        if row is None:
+            raise KeyError(f"Task not found: {task_id}")
+        if row["stage_kind"] == "active" and row["parent_task_id"] is None:
+            raise ValueError(
+                "此任務目前正在「現在進行中」工作，請先將卡片拿下（移至其他階段）後再編輯或新增時間段"
+            )
+        return row
+
+    def _apply_conflict_overrides(
+        self,
+        cur: sqlite3.Cursor,
+        new_start_iso: str,
+        new_end_iso: str,
+        exclude_session_id: str,
+        editing_task_id: str,
+        ts: str,
+    ) -> list[dict[str, Any]]:
+        """Trim, split, or remove conflicting closed sessions on non-completed tasks."""
+        new_start_dt = parse_iso(new_start_iso)
+        new_end_dt = parse_iso(new_end_iso)
+
+        candidates = cur.execute(
+            """
+            SELECT s.*, t.title AS task_title, st.kind AS stage_kind
+            FROM time_sessions s
+            JOIN tasks t ON t.id = s.task_id
+            JOIN stages st ON st.id = t.stage_id
+            WHERE s.ended_at IS NOT NULL
+              AND s.id != ?
+              AND t.archived = 0
+              AND (st.kind != 'done' OR s.task_id = ?)
+            """,
+            (exclude_session_id, editing_task_id),
+        ).fetchall()
+
+        overridden: list[dict[str, Any]] = []
+        affected_task_ids: set[str] = set()
+
+        for old in candidates:
+            old_start_iso = old["started_at"]
+            old_end_iso = old["ended_at"]
+            old_start_dt = parse_iso(old_start_iso)
+            old_end_dt = parse_iso(old_end_iso)
+
+            # Strict overlap check
+            if not (old_start_dt < new_end_dt and old_end_dt > new_start_dt):
+                continue
+
+            affected_task_ids.add(old["task_id"])
+
+            if new_start_dt <= old_start_dt and new_end_dt >= old_end_dt:
+                # Case 1: Completely covered -> remove old segment
+                cur.execute("DELETE FROM time_sessions WHERE id = ?", (old["id"],))
+                action = "deleted"
+            elif old_start_dt < new_start_dt and old_end_dt > new_end_dt:
+                # Case 2: Middle split -> keep left [old_start, new_start] & right [new_end, old_end]
+                left_dur = compute_elapsed_seconds(old_start_iso, new_start_iso)
+                right_dur = compute_elapsed_seconds(new_end_iso, old_end_iso)
+                cur.execute(
+                    "UPDATE time_sessions SET ended_at = ?, duration_seconds = ? WHERE id = ?",
+                    (new_start_iso, left_dur, old["id"]),
+                )
+                cur.execute(
+                    """
+                    INSERT INTO time_sessions (id, task_id, started_at, ended_at, duration_seconds, end_reason, bumped_by_task_id, note)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        f"sess_{uuid.uuid4().hex[:12]}",
+                        old["task_id"],
+                        new_end_iso,
+                        old_end_iso,
+                        right_dur,
+                        old["end_reason"] or "conflict_split",
+                        old["bumped_by_task_id"],
+                        old["note"],
+                    ),
+                )
+                action = "split"
+            elif old_start_dt < new_start_dt:
+                # Case 3: Right tail trimmed -> [old_start, new_start]
+                left_dur = compute_elapsed_seconds(old_start_iso, new_start_iso)
+                cur.execute(
+                    "UPDATE time_sessions SET ended_at = ?, duration_seconds = ? WHERE id = ?",
+                    (new_start_iso, left_dur, old["id"]),
+                )
+                action = "trimmed_end"
+            else:
+                # Case 4: Left head trimmed -> [new_end, old_end]
+                right_dur = compute_elapsed_seconds(new_end_iso, old_end_iso)
+                cur.execute(
+                    "UPDATE time_sessions SET started_at = ?, duration_seconds = ? WHERE id = ?",
+                    (new_end_iso, right_dur, old["id"]),
+                )
+                action = "trimmed_start"
+
+            overridden.append(
+                {
+                    "session_id": old["id"],
+                    "task_id": old["task_id"],
+                    "task_title": old["task_title"],
+                    "old_started_at": old_start_iso,
+                    "old_ended_at": old_end_iso,
+                    "action": action,
+                }
+            )
+
+        for tid in affected_task_ids:
+            self._recompute_task_time_stats(cur, tid, ts)
+
+        return overridden
+
+    def create_time_session(
+        self,
+        task_id: str,
+        started_at: str,
+        ended_at: str,
+        note: str = "",
+        override_conflicts: bool = True,
+    ) -> dict[str, Any]:
+        """Add a manual time segment to a non-active task, optionally overriding conflicts."""
+        if not started_at or not ended_at:
+            raise ValueError("started_at 與 ended_at 皆為必填")
+        start_dt = parse_iso(started_at)
+        end_dt = parse_iso(ended_at)
+        if end_dt <= start_dt:
+            raise ValueError("結束時間必須晚於開始時間")
+
+        start_iso = start_dt.isoformat(timespec="seconds")
+        end_iso = end_dt.isoformat(timespec="seconds")
+        dur = compute_elapsed_seconds(start_iso, end_iso)
+
+        with self._transaction() as cur:
+            self._ensure_task_editable_timeline(cur, task_id)
+            ts = now_iso()
+            sess_id = f"sess_{uuid.uuid4().hex[:12]}"
+            cur.execute(
+                """
+                INSERT INTO time_sessions (id, task_id, started_at, ended_at, duration_seconds, end_reason, bumped_by_task_id, note)
+                VALUES (?, ?, ?, ?, ?, 'manual_entry', NULL, ?)
+                """,
+                (sess_id, task_id, start_iso, end_iso, dur, note),
+            )
+            overridden = (
+                self._apply_conflict_overrides(cur, start_iso, end_iso, sess_id, task_id, ts)
+                if override_conflicts
+                else []
+            )
+            self._recompute_task_time_stats(cur, task_id, ts)
+            sess_row = cur.execute("SELECT * FROM time_sessions WHERE id = ?", (sess_id,)).fetchone()
+            sess = self._row_to_session(sess_row)
+
+        return {
+            "session": sess,
+            "task": self.get_task(task_id),
+            "overridden_sessions": overridden,
+        }
+
+    def update_time_session(self, session_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """Update a time session's note and/or start/end times (with conflict override)."""
+        has_time_change = "started_at" in payload or "ended_at" in payload
+        if not has_time_change:
+            sess = self.update_session_note(session_id, str(payload.get("note", "")))
+            return {"session": sess, "overridden_sessions": []}
+
+        override_conflicts = bool(payload.get("override_conflicts", True))
+        with self._transaction() as cur:
+            row = cur.execute("SELECT * FROM time_sessions WHERE id = ?", (session_id,)).fetchone()
+            if row is None:
+                raise KeyError(f"Session not found: {session_id}")
+            if row["ended_at"] is None:
+                raise ValueError("進行中的即時時段無法直接改寫時間，請先暫停或移出進行中")
+            self._ensure_task_editable_timeline(cur, row["task_id"])
+
+            raw_start = payload.get("started_at") or row["started_at"]
+            raw_end = payload.get("ended_at") or row["ended_at"]
+            start_dt = parse_iso(str(raw_start))
+            end_dt = parse_iso(str(raw_end))
+            if end_dt <= start_dt:
+                raise ValueError("結束時間必須晚於開始時間")
+
+            start_iso = start_dt.isoformat(timespec="seconds")
+            end_iso = end_dt.isoformat(timespec="seconds")
+            dur = compute_elapsed_seconds(start_iso, end_iso)
+            note = str(payload["note"]) if "note" in payload else row["note"]
+            ts = now_iso()
+
+            cur.execute(
+                """
+                UPDATE time_sessions
+                SET started_at = ?, ended_at = ?, duration_seconds = ?, note = ?
+                WHERE id = ?
+                """,
+                (start_iso, end_iso, dur, note, session_id),
+            )
+            overridden = (
+                self._apply_conflict_overrides(cur, start_iso, end_iso, session_id, row["task_id"], ts)
+                if override_conflicts
+                else []
+            )
+            self._recompute_task_time_stats(cur, row["task_id"], ts)
+            updated = cur.execute("SELECT * FROM time_sessions WHERE id = ?", (session_id,)).fetchone()
+            sess = self._row_to_session(updated)
+            task_id = row["task_id"]
+
+        return {
+            "session": sess,
+            "task": self.get_task(task_id),
+            "overridden_sessions": overridden,
+        }
+
+    def delete_time_session(self, session_id: str) -> dict[str, Any]:
+        """Delete a closed time segment from a non-active task and recompute total duration."""
+        with self._transaction() as cur:
+            row = cur.execute("SELECT * FROM time_sessions WHERE id = ?", (session_id,)).fetchone()
+            if row is None:
+                raise KeyError(f"Session not found: {session_id}")
+            if row["ended_at"] is None:
+                raise ValueError("進行中的即時時段無法刪除，請先暫停或移出進行中")
+            self._ensure_task_editable_timeline(cur, row["task_id"])
+            task_id = row["task_id"]
+            cur.execute("DELETE FROM time_sessions WHERE id = ?", (session_id,))
+            self._recompute_task_time_stats(cur, task_id, now_iso())
+
+        return {"deleted_session_id": session_id, "task": self.get_task(task_id)}
+
+    def get_timeline_comparison(
+        self,
+        date_str: str | None = None,
+        focus_task_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Return sessions for focus_task and all non-completed tasks to compare on a timeline."""
+        if not date_str:
+            date_str = datetime.now().astimezone().strftime("%Y-%m-%d")
+
+        # Day boundaries in local timezone
+        local_tz = datetime.now().astimezone().tzinfo
+        day_start = datetime.fromisoformat(f"{date_str}T00:00:00").replace(tzinfo=local_tz)
+        day_end = datetime.fromisoformat(f"{date_str}T23:59:59").replace(tzinfo=local_tz)
+        ts_now = now_iso()
+        now_dt = parse_iso(ts_now)
+
+        with self._lock:
+            cur = self._conn.cursor()
+            rows = cur.execute(
+                """
+                SELECT s.*, t.title AS task_title, t.stage_id AS task_stage_id,
+                       t.parent_task_id AS task_parent_id,
+                       st.name AS stage_name, st.color AS stage_color, st.kind AS stage_kind
+                FROM time_sessions s
+                JOIN tasks t ON t.id = s.task_id
+                JOIN stages st ON st.id = t.stage_id
+                WHERE t.archived = 0
+                  AND (st.kind != 'done' OR s.task_id = ?)
+                ORDER BY s.started_at ASC
+                """,
+                (focus_task_id or "",),
+            ).fetchall()
+
+            sessions: list[dict[str, Any]] = []
+            for r in rows:
+                s_dt = parse_iso(r["started_at"])
+                e_dt = parse_iso(r["ended_at"]) if r["ended_at"] else now_dt
+                # Include if intersects the requested calendar day
+                if s_dt <= day_end and e_dt >= day_start:
+                    sd = self._row_to_session(r)
+                    sd["task_title"] = r["task_title"]
+                    sd["task_stage_id"] = r["task_stage_id"]
+                    sd["task_parent_id"] = r["task_parent_id"]
+                    sd["stage_name"] = r["stage_name"]
+                    sd["stage_color"] = r["stage_color"]
+                    sd["stage_kind"] = r["stage_kind"]
+                    sd["effective_ended_at"] = r["ended_at"] or ts_now
+                    sd["is_running"] = r["ended_at"] is None
+                    sessions.append(sd)
+
+            return {
+                "date": date_str,
+                "day_start": day_start.isoformat(timespec="seconds"),
+                "day_end": day_end.isoformat(timespec="seconds"),
+                "sessions": sessions,
+            }
+
     def update_session_note(self, session_id: str, note: str) -> dict[str, Any]:
         with self._transaction() as cur:
             row = cur.execute("SELECT * FROM time_sessions WHERE id = ?", (session_id,)).fetchone()

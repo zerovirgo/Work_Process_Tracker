@@ -596,13 +596,116 @@
       };
     }
 
+    _recomputeTaskTimeStats(task, ts) {
+      let total = 0;
+      let firstStart = null;
+      for (const s of this.store.time_sessions) {
+        if (s.task_id !== task.id) continue;
+        if (s.ended_at) total += Number(s.duration_seconds || 0);
+        if (!firstStart || (s.started_at && s.started_at < firstStart)) {
+          firstStart = s.started_at;
+        }
+      }
+      task.total_active_seconds = total;
+      if (firstStart) task.actual_start_at = firstStart;
+      task.updated_at = ts;
+    }
+
+    _ensureTaskEditableTimeline(taskId) {
+      const task = this.store.tasks.find((t) => t.id === taskId);
+      if (!task) throw new Error(`找不到任務: ${taskId}`);
+      const st = this._stageById(task.stage_id);
+      if (st.kind === "active" && !task.parent_task_id) {
+        throw new Error("此任務目前正在「現在進行中」工作，請先將卡片拿下（移至其他階段）後再編輯或新增時間段");
+      }
+      return task;
+    }
+
+    _applyConflictOverrides(newStartIso, newEndIso, excludeSessionId, editingTaskId, ts) {
+      const newStartMs = new Date(newStartIso).getTime();
+      const newEndMs = new Date(newEndIso).getTime();
+      const taskMap = Object.fromEntries(this.store.tasks.map((t) => [t.id, t]));
+      const stageMap = Object.fromEntries(this.store.stages.map((s) => [s.id, s]));
+
+      const overridden = [];
+      const affectedTaskIds = new Set();
+      const toRemove = new Set();
+      const toAdd = [];
+
+      for (const old of this.store.time_sessions) {
+        if (!old.ended_at || old.id === excludeSessionId) continue;
+        const t = taskMap[old.task_id];
+        if (!t || t.archived) continue;
+        const st = stageMap[t.stage_id];
+        if (st && st.kind === "done" && old.task_id !== editingTaskId) continue;
+
+        const oldStartMs = new Date(old.started_at).getTime();
+        const oldEndMs = new Date(old.ended_at).getTime();
+        if (!(oldStartMs < newEndMs && oldEndMs > newStartMs)) continue;
+
+        affectedTaskIds.add(old.task_id);
+        const origStart = old.started_at;
+        const origEnd = old.ended_at;
+        let action;
+
+        if (newStartMs <= oldStartMs && newEndMs >= oldEndMs) {
+          toRemove.add(old.id);
+          action = "deleted";
+        } else if (oldStartMs < newStartMs && oldEndMs > newEndMs) {
+          old.ended_at = newStartIso;
+          old.duration_seconds = elapsedSeconds(old.started_at, newStartIso);
+          toAdd.push({
+            id: uid("sess"),
+            task_id: old.task_id,
+            started_at: newEndIso,
+            ended_at: origEnd,
+            duration_seconds: elapsedSeconds(newEndIso, origEnd),
+            end_reason: old.end_reason || "conflict_split",
+            bumped_by_task_id: old.bumped_by_task_id || null,
+            note: old.note || "",
+          });
+          action = "split";
+        } else if (oldStartMs < newStartMs) {
+          old.ended_at = newStartIso;
+          old.duration_seconds = elapsedSeconds(old.started_at, newStartIso);
+          action = "trimmed_end";
+        } else {
+          old.started_at = newEndIso;
+          old.duration_seconds = elapsedSeconds(newEndIso, old.ended_at);
+          action = "trimmed_start";
+        }
+
+        overridden.push({
+          session_id: old.id,
+          task_id: old.task_id,
+          task_title: t.title,
+          old_started_at: origStart,
+          old_ended_at: origEnd,
+          action,
+        });
+      }
+
+      if (toRemove.size > 0) {
+        this.store.time_sessions = this.store.time_sessions.filter((s) => !toRemove.has(s.id));
+      }
+      if (toAdd.length > 0) {
+        this.store.time_sessions.push(...toAdd);
+      }
+      for (const tid of affectedTaskIds) {
+        const tk = taskMap[tid];
+        if (tk) this._recomputeTaskTimeStats(tk, ts);
+      }
+      return overridden;
+    }
+
     async handleRequest(path, options = {}) {
       await this.readyPromise;
       const method = (options.method || "GET").toUpperCase();
       const body = typeof options.body === "string"
         ? (options.body ? JSON.parse(options.body) : {})
         : (options.body || {});
-      const [cleanPath] = path.split("?");
+      const [cleanPath, queryStr = ""] = path.split("?");
+      const queryParams = new URLSearchParams(queryStr);
       const parts = cleanPath.replace(/^\/+|\/+$/g, "").split("/");
 
       if (cleanPath === "/api/heartbeat" || cleanPath === "/api/shutdown") {
@@ -1009,14 +1112,112 @@
         return { action, task: this._hydrateTask(task, true) };
       }
 
-      // Session note update
-      if (parts.length === 3 && parts[1] === "sessions" && (method === "PATCH" || method === "PUT")) {
+      // Create manual time session on non-active task (with conflict override)
+      if (parts.length === 4 && parts[1] === "tasks" && parts[3] === "sessions" && method === "POST") {
+        const tid = decodeURIComponent(parts[2]);
+        const task = this._ensureTaskEditableTimeline(tid);
+        if (!body.started_at || !body.ended_at) throw new Error("started_at 與 ended_at 皆為必填");
+        const sMs = new Date(body.started_at).getTime();
+        const eMs = new Date(body.ended_at).getTime();
+        if (Number.isNaN(sMs) || Number.isNaN(eMs) || eMs <= sMs) throw new Error("結束時間必須晚於開始時間");
+        const ts = nowIso();
+        const sess = {
+          id: uid("sess"),
+          task_id: tid,
+          started_at: body.started_at,
+          ended_at: body.ended_at,
+          duration_seconds: elapsedSeconds(body.started_at, body.ended_at),
+          end_reason: "manual_entry",
+          bumped_by_task_id: null,
+          note: String(body.note || ""),
+        };
+        this.store.time_sessions.push(sess);
+        const overridden = body.override_conflicts !== false
+          ? this._applyConflictOverrides(sess.started_at, sess.ended_at, sess.id, tid, ts)
+          : [];
+        this._recomputeTaskTimeStats(task, ts);
+        await this.persist();
+        return { session: sess, task: this._hydrateTask(task, true), overridden_sessions: overridden };
+      }
+
+      // Session update (note AND/OR start/end with conflict override) & delete
+      if (parts.length === 3 && parts[1] === "sessions") {
         const sid = decodeURIComponent(parts[2]);
         const sess = this.store.time_sessions.find((s) => s.id === sid);
         if (!sess) throw new Error(`找不到時段紀錄: ${sid}`);
-        sess.note = String(body.note || "");
-        await this.persist();
-        return { session: sess };
+
+        if (method === "PATCH" || method === "PUT") {
+          const hasTime = Object.prototype.hasOwnProperty.call(body, "started_at") || Object.prototype.hasOwnProperty.call(body, "ended_at");
+          if (!hasTime) {
+            sess.note = String(body.note || "");
+            await this.persist();
+            return { session: sess, overridden_sessions: [] };
+          }
+          if (!sess.ended_at) throw new Error("進行中的即時時段無法直接改寫時間，請先暫停或移出進行中");
+          const task = this._ensureTaskEditableTimeline(sess.task_id);
+          const nextStart = body.started_at || sess.started_at;
+          const nextEnd = body.ended_at || sess.ended_at;
+          if (new Date(nextEnd).getTime() <= new Date(nextStart).getTime()) {
+            throw new Error("結束時間必須晚於開始時間");
+          }
+          sess.started_at = nextStart;
+          sess.ended_at = nextEnd;
+          sess.duration_seconds = elapsedSeconds(nextStart, nextEnd);
+          if (Object.prototype.hasOwnProperty.call(body, "note")) sess.note = String(body.note || "");
+          const ts = nowIso();
+          const overridden = body.override_conflicts !== false
+            ? this._applyConflictOverrides(nextStart, nextEnd, sid, sess.task_id, ts)
+            : [];
+          this._recomputeTaskTimeStats(task, ts);
+          await this.persist();
+          return { session: sess, task: this._hydrateTask(task, true), overridden_sessions: overridden };
+        }
+
+        if (method === "DELETE") {
+          if (!sess.ended_at) throw new Error("進行中的即時時段無法刪除");
+          const task = this._ensureTaskEditableTimeline(sess.task_id);
+          this.store.time_sessions = this.store.time_sessions.filter((s) => s.id !== sid);
+          this._recomputeTaskTimeStats(task, nowIso());
+          await this.persist();
+          return { deleted_session_id: sid, task: this._hydrateTask(task, true) };
+        }
+      }
+
+      // Timeline comparison query
+      if (cleanPath === "/api/timeline" && method === "GET") {
+        const dateStr = queryParams.get("date") || todayPrefix();
+        const focusTaskId = queryParams.get("task_id") || "";
+        const dayStartMs = new Date(`${dateStr}T00:00:00`).getTime();
+        const dayEndMs = new Date(`${dateStr}T23:59:59`).getTime();
+        const tsNow = nowIso();
+        const nowMs = Date.now();
+        const taskMap = Object.fromEntries(this.store.tasks.map((t) => [t.id, t]));
+        const stageMap = Object.fromEntries(this.store.stages.map((s) => [s.id, s]));
+
+        const sessions = [];
+        for (const s of this.store.time_sessions) {
+          const t = taskMap[s.task_id];
+          if (!t || t.archived) continue;
+          const st = stageMap[t.stage_id] || { name: "", color: "#6366f1", kind: "custom" };
+          if (st.kind === "done" && s.task_id !== focusTaskId) continue;
+          const sMs = new Date(s.started_at).getTime();
+          const eMs = s.ended_at ? new Date(s.ended_at).getTime() : nowMs;
+          if (sMs <= dayEndMs && eMs >= dayStartMs) {
+            sessions.push({
+              ...s,
+              task_title: t.title,
+              task_stage_id: t.stage_id,
+              task_parent_id: t.parent_task_id || null,
+              stage_name: st.name,
+              stage_color: st.color,
+              stage_kind: st.kind,
+              effective_ended_at: s.ended_at || tsNow,
+              is_running: !s.ended_at,
+            });
+          }
+        }
+        sessions.sort((a, b) => (a.started_at || "").localeCompare(b.started_at || ""));
+        return { date: dateStr, sessions };
       }
 
       throw new Error(`未知操作: ${method} ${path}`);
