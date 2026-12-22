@@ -377,6 +377,39 @@ function renderBoardSelection() {
   });
 }
 
+function buildMarqueeMarkup(text) {
+  const safe = escapeHtml(text);
+  return `<span class="marquee-track"><span class="marquee-item">${safe}</span><span class="marquee-dup" aria-hidden="true">${safe}</span></span>`;
+}
+
+function updateMarqueeElement(hostEl) {
+  if (!hostEl) return;
+  const itemEl = hostEl.querySelector(".marquee-item");
+  if (!itemEl) return;
+
+  // Temporarily turn off marquee to measure true single-copy width cleanly
+  hostEl.classList.remove("is-marquee");
+  const hostWidth = hostEl.clientWidth;
+  const textWidth = itemEl.scrollWidth;
+
+  if (hostWidth > 0 && textWidth > hostWidth + 2) {
+    const gapPx = 44;
+    const shiftPx = textWidth + gapPx;
+    const durationSec = Math.max(6, shiftPx / 45);
+    hostEl.style.setProperty("--marquee-shift", `${shiftPx}px`);
+    hostEl.style.setProperty("--marquee-duration", `${durationSec.toFixed(2)}s`);
+    hostEl.classList.add("is-marquee");
+  } else {
+    hostEl.style.removeProperty("--marquee-shift");
+    hostEl.style.removeProperty("--marquee-duration");
+  }
+}
+
+function refreshActiveTitleMarquees() {
+  updateMarqueeElement(document.getElementById("active-card-title-host"));
+  updateMarqueeElement(document.getElementById("mini-active-title"));
+}
+
 function renderTopbarActivePill() {
   const pill = document.getElementById("mini-active-pill");
   const titleEl = document.getElementById("mini-active-title");
@@ -388,12 +421,15 @@ function renderTopbarActivePill() {
     return;
   }
   pill.classList.remove("hidden");
-  titleEl.textContent = activeTask.title;
+  titleEl.classList.add("marquee-host");
+  titleEl.innerHTML = buildMarqueeMarkup(activeTask.title);
+  titleEl.title = activeTask.title;
   const secs = activeTask.active_session
     ? getLiveSessionSeconds(activeTask.active_session)
     : activeTask.total_active_seconds;
   timerEl.textContent = formatDuration(secs);
   pill.onclick = () => loadTaskDetail(activeTask.id);
+  requestAnimationFrame(() => updateMarqueeElement(titleEl));
 }
 
 function renderLeftPane() {
@@ -640,7 +676,7 @@ function renderActiveFocusZone() {
       <div class="active-card-main">
         <div class="active-card-top">
           <span class="pill pill-priority-${activeTask.priority}">${prio.icon} ${prio.label}</span>
-          <div class="active-card-title">${escapeHtml(activeTask.title)}</div>
+          <div id="active-card-title-host" class="active-card-title marquee-host" title="${escapeHtml(activeTask.title)}">${buildMarqueeMarkup(activeTask.title)}</div>
           <button class="card-add-sub-btn" title="新增子任務（或直接點卡片兩下）">＋子</button>
         </div>
         <div class="active-card-meta">
@@ -676,6 +712,7 @@ function renderActiveFocusZone() {
   const cardEl = document.getElementById("active-spotlight-card");
   attachCardDragEvents(cardEl, activeTask.id);
   bindCardSubtaskInteractions(cardEl, activeTask);
+  requestAnimationFrame(() => refreshActiveTitleMarquees());
   cardEl.addEventListener("click", (e) => {
     if (e.target.closest("button, select, input, .subtask-row")) return;
     loadTaskDetail(activeTask.id);
@@ -2681,6 +2718,7 @@ function setupSplitters() {
           ? Math.min(420, Math.max(210, startWidth + dx))
           : Math.min(580, Math.max(290, startWidth - dx));
         root.style.setProperty(side === "left" ? "--left-width" : "--right-width", `${nextW}px`);
+        refreshActiveTitleMarquees();
       };
 
       const onUp = () => {
@@ -2800,6 +2838,8 @@ function wireGlobalEvents() {
   document.getElementById("modal-backdrop").addEventListener("click", (e) => {
     if (e.target.id === "modal-backdrop") closeModal();
   });
+
+  window.addEventListener("resize", refreshActiveTitleMarquees);
 
   // Keyboard shortcuts
   document.addEventListener("keydown", (e) => {

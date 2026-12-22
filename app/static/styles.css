@@ -198,6 +198,9 @@ textarea {
 }
 
 .mini-active-title {
+  flex: 1;
+  min-width: 0;
+  max-width: 210px;
   font-weight: 600;
   font-size: 12.5px;
   white-space: nowrap;
@@ -724,12 +727,65 @@ textarea {
 }
 
 .active-card-title {
+  flex: 1;
+  min-width: 0;
   font-size: 15.5px;
   font-weight: 700;
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Overflow Marquee for Active Main Task Title */
+.marquee-host {
+  overflow: hidden;
+  white-space: nowrap;
+  position: relative;
+}
+
+.marquee-host .marquee-track {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  will-change: transform;
+}
+
+.marquee-host .marquee-item {
+  display: inline-block;
+}
+
+.marquee-host .marquee-dup {
+  display: none;
+}
+
+.marquee-host.is-marquee {
+  text-overflow: clip;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%);
+}
+
+.marquee-host.is-marquee .marquee-dup {
+  display: inline-block;
+  padding-left: 44px;
+}
+
+.marquee-host.is-marquee .marquee-track {
+  padding-left: 8px;
+  animation: wpt-marquee var(--marquee-duration, 10s) linear infinite;
+}
+
+.marquee-host.is-marquee:hover .marquee-track {
+  animation-play-state: paused;
+}
+
+@keyframes wpt-marquee {
+  0%, 10% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(calc(-1 * var(--marquee-shift, 200px)));
+  }
 }
 
 .active-card-meta {
